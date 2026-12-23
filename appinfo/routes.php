@@ -24,6 +24,7 @@ return [
 		['name' => 'Api\\Periods#assign', 'url' => '/api/periods/{id}/assign', 'verb' => 'POST'],
 		['name' => 'Api\\Periods#invites', 'url' => '/api/periods/{id}/invites', 'verb' => 'GET'],
 		['name' => 'Api\\Periods#inviteAdd', 'url' => '/api/periods/{id}/invites', 'verb' => 'POST'],
+		['name' => 'Api\\Periods#invitesBulk', 'url' => '/api/periods/{id}/invites/bulk', 'verb' => 'POST'],
 		['name' => 'Api\\Periods#inviteRemove', 'url' => '/api/periods/{id}/invites/{invite_id}', 'verb' => 'DELETE'],
 		['name' => 'Api\\Services#index', 'url' => '/api/services', 'verb' => 'GET'],
 		['name' => 'Api\\Services#show', 'url' => '/api/services/{id}', 'verb' => 'GET'],

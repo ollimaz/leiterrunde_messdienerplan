@@ -10,18 +10,54 @@ const source = await readFile(new URL('../js/main.mjs', import.meta.url), 'utf8'
 function setup() {
 	let config;
 	const pickers = [];
+	const toasts = [];
+	const location = { hash: '#/dienst/1' };
 	const h = (tag, attrs = {}, ...children) => ({ tag, attrs, children: children.flat().filter(Boolean),
 		append(...items) { this.children.push(...items); },
 		replaceChildren(...items) { this.children = items.filter(Boolean); },
 		addEventListener(name, fn) { this.attrs['on' + name] = fn; },
 	});
+	// minimal functional mirror of lr-common's listView: toolbar state plus
+	// search/filter/sort applied over setRows(), table or card grid output
+	const listView = ({ search = null, filters = [], sorts = [], headers = [], row = null, empty = null, card = null }) => {
+		let rows = [];
+		const tbody = h('tbody');
+		const grid = card ? h('div', { class: 'lr-cardsgrid' }) : null;
+		const searchEl = search ? Object.assign(h('input', { type: 'search' }), { value: '' }) : null;
+		const filterEls = filters.map(f => [f, Object.assign(h('select'), { value: f.options[0].value })]);
+		const sortEl = sorts.length ? Object.assign(h('select'), { value: sorts[0].key + ':1' }) : null;
+		const apply = () => {
+			let out = [...rows];
+			const q = (searchEl?.value || '').trim().toLowerCase();
+			if (q && search) out = out.filter(r => search.text(r).toLowerCase().includes(q));
+			for (const [f, sel] of filterEls) if (f.apply && sel.value !== '') out = out.filter(r => f.apply(r, sel.value));
+			if (sortEl) {
+				const [k, dir] = sortEl.value.split(':');
+				const s = sorts.find(x => x.key === k);
+				if (s) out.sort((a, b) => (+dir) * String(s.value(a) ?? '').localeCompare(String(s.value(b) ?? '')));
+			}
+			if (grid) grid.children = out.map(r => card(r));
+			else tbody.children = out.map(r => row(r));
+		};
+		const list = grid || h('table', { class: 'lr-table' },
+			h('thead', {}, h('tr', {}, ...headers.map(hh => h('th', {}, hh)))), tbody);
+		return { el: h('div', {}, list), setRows(r) { rows = r || []; apply(); }, apply };
+	};
 	const UI = { h, mountApp: c => { config = c; }, put: (node, ...items) => node.replaceChildren(...items),
-		l10n: () => ({ t: s => s }), badge: s => s, toast() {}, formatDate: s => s,
+		l10n: () => ({ t: (s, vars) => (vars ? s.replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m) : s) }),
+		badge: s => s, toast(msg, isError = true) { toasts.push([msg, isError]); }, formatDate: s => s, formatMoney: s => s, lrLocale: () => 'de-DE',
 		lrPageHeader: x => h('header', x), field: (label, input) => h('field', { label }, input),
 		formActions: (...items) => h('actions', {}, ...items), emptyState: s => s,
 		personPicker: opts => { pickers.push(opts); return h('picker'); },
+		personMultiSelect: opts => { pickers.push(opts); return h('picker'); },
+		menuButton: (label, items) => h('menu', { label }, ...items.filter(Boolean).map(i => h('mi', {}, i.label))),
+		lrFigures: (figs) => h('figures', {}, ...figs.map(f => h('fig', {}, f.label))),
+		listView, itemCard: (o) => h('card', {}, o.title),
+		leadCell: (title, meta, href) => h('td', {}, title),
+		persistForm: () => ({ clear() {} }),
+		icon: () => h('ico'),
 	};
-	vm.runInNewContext(source, { window: { LeiterrundeUI: UI }, location: { hash: '#/dienst/1' }, confirm: () => true });
+	vm.runInNewContext(source, { window: { LeiterrundeUI: UI }, location, confirm: () => true });
 	const service = { id: 1, period_id: 2, title: 'Mass', service_date: '2026-11-10', location_id: 4, required: 2, assigned: [] };
 	const persons = [
 		{ id: 1, first_name: 'A', last_name: 'One', default_location_id: '4' },
@@ -36,7 +72,7 @@ function setup() {
 		if (path === '/periods') return [{ id: 2, title: 'November' }];
 		throw new Error(path);
 	};
-	return { config, h, api, pickers, service };
+	return { config, h, api, pickers, service, toasts, location };
 }
 function find(node, predicate) {
 	if (!node || typeof node !== 'object') return null;
@@ -97,4 +133,55 @@ test('already assigned people are excluded from suggestions', async () => {
 	service.assigned.push({ id: 9, person_id: 1, person_name: 'A', source: 'manual' });
 	await config.routes['#/dienst'](h('div'), me, { api });
 	assert.deepEqual(Array.from(pickers.at(-1).persons, p => p.id), [2]);
+});
+
+const button = (node, label) => find(node, n => n.tag === 'button' && n.children.includes(label));
+
+test('managers see the Kirchorte with their status and can open the form', async () => {
+	const { config, api, h, location } = setup();
+	const nav = config.nav.find(n => n.route === '#/orte');
+	assert.equal(nav.cap, 'messdiener.manage');
+	const view = h('div');
+	await config.routes['#/orte'](view, me, { api });
+	assert.equal(find(view, n => n.tag === 'tbody').children.length, 2);
+	view.children[0].attrs.actions[0].attrs.onclick();
+	assert.equal(location.hash, '#/ort-neu');
+});
+
+test('Kirchorte pages are closed without the manage right', async () => {
+	const { config, h, location } = setup();
+	const reader = { caps: { 'messdiener.read': true } };
+	const api = async () => { throw new Error('must not be called'); };
+	for (const route of ['#/orte', '#/ort-neu']) {
+		location.hash = route;
+		const view = h('div');
+		await config.routes[route](view, reader, { api });
+		assert.equal(location.hash, '#/plan');
+		assert.equal(view.children.length, 0);
+	}
+});
+
+test('a new Kirchort is validated and errors are shown', async () => {
+	const { config, h, location, toasts } = setup();
+	const calls = [];
+	let fail = true;
+	const api = async (path, opts) => { calls.push([path, opts.method, { ...opts.json }]); if (fail) throw new Error('Server says no'); };
+	location.hash = '#/ort-neu';
+	const view = h('div');
+	await config.routes['#/ort-neu'](view, me, { api });
+	const input = find(view, n => n.tag === 'input');
+	const address = find(view, n => n.tag === 'input' && n !== input);
+	const create = button(view, 'Create');
+	input.value = '  '; address.value = '';
+	await create.attrs.onclick();
+	assert.equal(calls.length, 0);
+	assert.deepEqual(toasts.at(-1), ['Name ist erforderlich', true]);
+	input.value = ' St. Beispiel ';
+	await create.attrs.onclick();
+	assert.deepEqual(toasts.at(-1), ['Server says no', true]);
+	assert.equal(location.hash, '#/ort-neu');
+	fail = false;
+	await create.attrs.onclick();
+	assert.deepEqual(calls.at(-1), ['/locations', 'POST', { name: 'St. Beispiel', address: null }]);
+	assert.equal(location.hash, '#/orte');
 });

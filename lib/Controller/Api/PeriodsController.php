@@ -205,6 +205,37 @@ class PeriodsController extends ApiController {
 		});
 	}
 
+	/** Invite every active person flagged as messdiener (default Kirchort set) in one call; inactive and former people are left out. */
+	#[NoAdminRequired]
+	public function invitesBulk(int $id, ?bool $all = null): JSONResponse {
+		return $this->wrap(function () use ($id, $all) {
+			$this->perm->require('messdiener.manage');
+			$this->mapper->find($id);
+			$candidates = [];
+			if ($all) {
+				foreach ($this->personMapper->findAll(null, null, 2000, activeOnly: true) as $p) {
+					$values = json_decode($p->getCustomFields() ?? '{}', true) ?: [];
+					if (!empty($values['messdiener_location'])) {
+						$candidates[] = $p->getId();
+					}
+				}
+			}
+			$invited = 0;
+			foreach ($candidates as $pid) {
+				if ($this->inviteMapper->findForPerson($id, $pid) !== null) {
+					continue;
+				}
+				$i = new Invite();
+				$i->setPeriodId($id);
+				$i->setPersonId($pid);
+				$i->setCreatedAt(time());
+				$this->inviteMapper->insert($i);
+				$invited++;
+			}
+			return ['invited' => $invited, 'candidates' => count($candidates)];
+		});
+	}
+
 	#[NoAdminRequired]
 	public function inviteRemove(int $id, int $invite_id): JSONResponse {
 		return $this->wrap(function () use ($id, $invite_id) {

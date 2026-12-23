@@ -25,6 +25,7 @@ use OCA\LeiterrundeMessdienerplan\Db\Period;
 use OCA\LeiterrundeMessdienerplan\Db\PeriodMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Service;
 use OCA\LeiterrundeMessdienerplan\Db\ServiceMapper;
+use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\JSONResponse;
@@ -61,13 +62,25 @@ class AvailabilityController extends ApiController {
 			foreach ($this->availMapper->findForServices($serviceIds) as $a) {
 				$cells[$a->getServiceId()][$a->getPersonId()] = $a->getState();
 			}
+			$assigned = [];
+			foreach ($this->assignMapper->findForServices($serviceIds) as $a) {
+				$assigned[$a->getServiceId()][] = $a->getPersonId();
+			}
 			$persons = [];
 			foreach ($this->inviteMapper->findForPeriod($period_id) as $i) {
-				$p = $this->personMapper->find($i->getPersonId());
-				$values = json_decode($p->getCustomFields() ?? '{}', true) ?: [];
-				$persons[] = ['id' => $p->getId(), 'name' => $this->personName($p->getId()),
-					'first_name' => $p->getFirstName(), 'last_name' => $p->getLastName(),
-					'default_location_id' => $values['messdiener_location'] ?? null];
+				$pid = $i->getPersonId();
+				try {
+					$p = $this->personMapper->find($pid);
+					$values = json_decode($p->getCustomFields() ?? '{}', true) ?: [];
+					$persons[] = ['id' => $pid, 'name' => $p->getLastName() . ', ' . $p->getFirstName(),
+						'first_name' => $p->getFirstName(), 'last_name' => $p->getLastName(),
+						'default_location_id' => $values['messdiener_location'] ?? null];
+				} catch (DoesNotExistException) {
+					// Invite of a deleted person: keep it visible as a stub row so
+					// managers can still see and remove it.
+					$persons[] = ['id' => $pid, 'name' => '#' . $pid,
+						'first_name' => '', 'last_name' => '', 'default_location_id' => null];
+				}
 			}
 			$locations = [];
 			foreach ($this->locationMapper->findAll() as $l) {
@@ -78,6 +91,7 @@ class AvailabilityController extends ApiController {
 				'services' => array_map(static fn (Service $s) => $s->jsonSerialize() + ['location_name' => $locations[$s->getLocationId()] ?? null], $services),
 				'persons' => $persons,
 				'cells' => $cells,
+				'assigned' => $assigned,
 			];
 		});
 	}

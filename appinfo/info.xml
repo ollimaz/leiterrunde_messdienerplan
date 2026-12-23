@@ -30,7 +30,7 @@ Requires the Leiterrunde app for persons, roles and permissions.]]></description
 	<repository>https://github.com/ollimaz/leiterrunde_messdienerplan</repository>
 	<dependencies>
 		<nextcloud min-version="29" max-version="36"/>
-		<app min-version="0.0.6">leiterrunde</app>
+		<app min-version="0.0.12">leiterrunde</app>
 	</dependencies>
 	<navigations>
 		<navigation>

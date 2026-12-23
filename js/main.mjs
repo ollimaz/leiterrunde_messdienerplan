@@ -1,8 +1,9 @@
 /* SPDX-FileCopyrightText: 2026 Leiterrunde
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-const { mountApp, h, put, badge, toast, formatDate, lrPageHeader, lrFigures, field, formActions, emptyState, personPicker, listView, persistForm, menuButton, BADGE_LABELS, itemCard } = window.LeiterrundeUI;
+const { mountApp, h, put, badge, toast, formatDate, lrPageHeader, lrFigures, field, formActions, emptyState, personPicker, personMultiSelect, listView, persistForm, menuButton, leadCell } = window.LeiterrundeUI;
 const { t: _t } = window.LeiterrundeUI.l10n('leiterrunde_messdienerplan');
+const { lrLocale } = window.LeiterrundeUI;
 
 const APP = 'leiterrunde_messdienerplan';
 
@@ -50,14 +51,38 @@ function fillBadge(s) {
 	return h('span', { class: 'lr-badge fail' }, n + '/' + s.required);
 }
 
-function serviceCard(s, canManage) {
-	return itemCard({
-		title: s.title,
-		href: canManage ? '#/dienst/' + s.id : null,
-		trailing: fillBadge(s),
-		meta: [formatDate(s.service_date), s.start_time, s.location_name].filter(Boolean).join(' · '),
-		sub: s.assigned.length ? h('div', {}, ...s.assigned.map(a =>
-			h('span', { class: 'lr-badge ' + (a.source === 'manual' ? 'info' : 'missing'), style: 'margin:0 4px 4px 0' }, a.person_name))) : null,
+/* e.g. "So 08.11." — weekday-first compact date for schedule contexts */
+function fmtDay(d) {
+	return d ? new Date(d + 'T00:00:00').toLocaleDateString(lrLocale(), { weekday: 'short', day: '2-digit', month: '2-digit' }) : '';
+}
+
+/* one service as a table row: date · title(+meta) · staffing */
+function serviceRow(s, canManage) {
+	return h('tr', {},
+		h('td', { style: 'white-space:nowrap' }, fmtDay(s.service_date)),
+		leadCell(s.title, [s.start_time, s.location_name].filter(Boolean).join(' · '), canManage ? '#/dienst/' + s.id : null),
+		h('td', {}, fillBadge(s),
+			s.assigned.length ? h('span', { class: 'lr-small lr-muted', style: 'margin-left:8px' }, s.assigned.map(a => a.person_name).join(', ')) : null));
+}
+
+function serviceListView(scope, canManage, empty) {
+	return listView({
+		scope,
+		search: { placeholder: _t('Search services …'), text: s => [s.title, s.location_name].filter(Boolean).join(' ') },
+		filters: [
+			{ key: 'staff', label: _t('Staffing'), options: [
+				{ value: '', label: _t('All services') },
+				{ value: 'open', label: _t('Understaffed') },
+				{ value: 'full', label: _t('Fully staffed') },
+			], apply: (s, v) => v === 'open' ? s.assigned.length < s.required : v === 'full' ? s.assigned.length >= s.required : true },
+		],
+		sorts: [
+			{ key: 'date', label: _t('Date'), value: s => (s.service_date || '') + (s.start_time || '') },
+			{ key: 'title', label: _t('Service'), value: s => s.title || '' },
+		],
+		headers: [_t('Date'), _t('Service'), _t('Assigned')],
+		row: (s) => serviceRow(s, canManage),
+		empty,
 	});
 }
 
@@ -66,28 +91,18 @@ async function viewPlan(v, ME, { api }) {
 	const canManage = ME.caps['messdiener.manage'];
 	let current = null;
 	const body = h('div', {});
+	const planLv = serviceListView('plan', canManage, _t('No services in this period.'));
 	const render = async () => {
 		if (!current) { put(body, emptyState(_t('No periods.'))); return; }
 		const services = (await api('/services?period_id=' + current)).filter(s => !selectedLocation || String(s.location_id) === selectedLocation);
-		const lv = planLv;
-		lv.setRows(services);
+		planLv.setRows(services);
 		const full = services.filter(s => s.assigned.length >= s.required).length;
 		put(body, lrFigures([
 			{ label: _t('Services'), value: services.length },
 			{ label: _t('Fully staffed'), value: full, state: 'ok' },
 			{ label: _t('Understaffed'), value: services.length - full, state: services.length > full ? 'warn' : 'ok' },
-		]), lv.el);
+		]), planLv.el);
 	};
-	const planLv = listView({
-		scope: 'plan',
-		search: { placeholder: _t('Search services …'), text: s => [s.title, s.location_name].filter(Boolean).join(' ') },
-		sorts: [
-			{ key: 'date', label: _t('Date'), value: s => s.service_date || '' },
-			{ key: 'title', label: _t('Service'), value: s => s.title || '' },
-		],
-		card: (s) => serviceCard(s, canManage),
-		empty: _t('No services in this period.'),
-	});
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Plan'),
 		actions: [periodSelect(api, null, (id) => { current = id; render(); })] }), body);
 	await render();
@@ -175,16 +190,17 @@ async function viewDienst(v, ME, { api, coreApi }) {
 		[_t('Date'), formatDate(s.service_date)], [_t('Time'), s.start_time],
 		[_t('Location'), s.location_name], [_t('Required servers'), s.required], [_t('Notes'), s.notes],
 	].filter(r => r[1] !== null && r[1] !== undefined && r[1] !== '').flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, String(v))]));
-	const assignedChips = s.assigned.length
-		? h('div', { class: 'lr-chips' }, ...s.assigned.map(a => h('span', { class: 'lr-chip' }, a.person_name,
-			a.source === 'manual' ? null : h('span', { class: 'lr-muted' }, ' · ' + _t('auto')),
-			canManage ? h('button', { class: 'lr-chip-x', 'aria-label': _t('Remove'), title: _t('Remove'), onclick: () => removeAssign(a) }, '×') : null)))
+	const assignedList = s.assigned.length
+		? h('table', { class: 'lr-table' }, h('tbody', {}, ...s.assigned.map(a => h('tr', {},
+			leadCell(a.person_name, a.source === 'manual' ? null : _t('auto'), null),
+			h('td', { class: 'lr-actions' }, canManage ? h('button', {
+				class: 'lr-btn secondary lr-btn-sm', onclick: () => removeAssign(a) }, _t('Remove')) : null)))))
 		: emptyState(_t('Nobody assigned yet.'));
 
 	put(body, canManage ? form : factsDl,
 		h('h2', { class: 'lr-section' }, _t('Assigned')),
 		assignForm,
-		assignedChips);
+		assignedList);
 
 	const cells = matrix?.cells?.[s.id] || {};
 	const invited = matrix?.persons || [];
@@ -215,32 +231,57 @@ async function viewMein(v, ME, { api }) {
 	}
 	const blocks = data.periods.map(({ period, services }) => {
 		const open = period.status === 'open';
-		const yesN = services.filter(s => s.state === 'yes').length, noN = services.filter(s => s.state === 'no').length;
-		return h('div', {},
-			h('h3', {}, period.title + ' ', badge(open ? 'open' : 'inaktiv')),
-			services.length ? lrFigures(open ? [
+		const figuresEl = h('div', {});
+		const cellEls = {};
+		const updateFigures = () => {
+			const yesN = services.filter(s => s.state === 'yes').length, noN = services.filter(s => s.state === 'no').length;
+			put(figuresEl, services.length ? lrFigures(open ? [
 				{ label: _t('Yes'), value: yesN, state: 'ok' },
 				{ label: _t('No'), value: noN },
 				{ label: _t('No answer'), value: services.length - yesN - noN, state: services.length > yesN + noN ? 'warn' : 'ok' },
 			] : [
 				{ label: _t('Assigned'), value: services.filter(s => s.assigned).length, state: 'ok' },
 				{ label: _t('Services'), value: services.length },
-			]) : null,
-			services.length ? h('div', { class: 'lr-cardsgrid' }, ...services.map(s => itemCard({
-				title: s.title,
-				trailing: open ? badge(s.state === 'yes' ? 'ok' : s.state === 'no' ? 'fail' : 'missing') : badge(s.assigned ? 'ok' : 'missing'),
-				meta: [formatDate(s.service_date), s.start_time, s.location_name].filter(Boolean).join(' · '),
-				actions: open ? [
-					h('button', { class: 'lr-btn' + (s.state === 'yes' ? '' : ' quiet'), onclick: () => setState(s, 'yes') }, _t('Yes')),
-					h('button', { class: 'lr-btn' + (s.state === 'no' ? '' : ' quiet'), onclick: () => setState(s, 'no') }, _t('No')),
-				] : null,
-			})))
-				: emptyState(_t('No services in this period.')));
+			]) : null);
+		};
+		const seg = (s) => {
+			const mk = (st, label) => h('button', {
+				type: 'button',
+				class: 'lr-seg-btn' + (s.state === st ? ' on-' + st : ''),
+				'aria-pressed': s.state === st ? 'true' : 'false',
+				onclick: () => setState(s, s.state === st ? null : st),
+			}, label);
+			return h('div', { class: 'lr-seg', role: 'group', 'aria-label': _t('Your answer') },
+				mk('yes', _t('Yes')), mk('no', _t('No')));
+		};
+		async function setState(s, state) {
+			try {
+				await api('/availability/mine', { method: 'PUT', json: { service_id: s.id, state } });
+				s.state = state;
+				put(cellEls[s.id], seg(s));
+				updateFigures();
+			} catch (e) { toast(e.message); }
+		}
+		const bulkBtn = (label, quiet, fn) => h('button', {
+			class: 'lr-btn ' + (quiet ? 'quiet ' : 'secondary ') + 'lr-btn-sm',
+			onclick: async (e) => { e.target.disabled = true; for (const s of services) await fn(s); e.target.disabled = false; },
+		}, label);
+		const bulk = open && services.length > 1 ? h('div', { style: 'display:flex;gap:8px' },
+			bulkBtn(_t('Yes to all'), false, (s) => s.state !== 'yes' ? setState(s, 'yes') : null),
+			bulkBtn(_t('Clear all'), true, (s) => s.state !== null ? setState(s, null) : null)) : null;
+		const table = services.length ? h('table', { class: 'lr-table' },
+			h('thead', {}, h('tr', {},
+				h('th', {}, _t('Service')),
+				h('th', { 'data-card-label': open ? _t('Your answer') : _t('Assigned') }, open ? _t('Your answer') : _t('Assigned')))),
+			h('tbody', {}, ...services.map(s => h('tr', {},
+				leadCell(s.title, [fmtDay(s.service_date), s.start_time, s.location_name].filter(Boolean).join(' · ')),
+				cellEls[s.id] = h('td', {}, open ? seg(s) : badge(s.assigned ? 'ok' : 'missing')))))) : null;
+		updateFigures();
+		return h('div', {},
+			h('div', { class: 'lr-periodhead' }, h('h3', { style: 'margin:0' }, period.title, ' ', badge(open ? 'open' : 'inaktiv')), bulk),
+			figuresEl,
+			table || emptyState(_t('No services in this period.')));
 	});
-	async function setState(s, state) {
-		try { await api('/availability/mine', { method: 'PUT', json: { service_id: s.id, state: s.state === state ? null : state } }); viewMein(v, ME, { api }); }
-		catch (e) { toast(e.message); }
-	}
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('My duties'),
 		lede: _t('Mark the dates you can serve. After the period closes, your assignments appear here.') }), ...blocks);
 }
@@ -256,13 +297,15 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			put(body, emptyState(_t('No periods yet. Create one above.')));
 			return;
 		}
-		const [period, services, invites, persons] = await Promise.all([
+		const [period, services, invites, persons, matrix] = await Promise.all([
 			api('/periods/' + current),
 			api('/services?period_id=' + current),
 			api('/periods/' + current + '/invites'),
 			coreApi('/persons/options').catch(() => []),
+			api('/availability?period_id=' + current).catch(() => null),
 		]);
 		const invitedIds = new Set(invites.map(i => i.person_id));
+		const answeredOf = (pid) => services.filter(s => (matrix?.cells?.[s.id] || {})[pid]).length;
 
 		const delPeriod = async () => {
 			if (!confirm(_t('Delete period "{title}" incl. services and answers?', { title: period.title }))) return;
@@ -290,18 +333,50 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			} catch (e) { toast(e.message); }
 		};
 
-		/* invites */
-		let pSel = null;
-		const addInvite = h('button', { class: 'lr-btn', onclick: async () => {
-			if (!pSel) { toast(_t('Please select a person')); return; }
-			try { await api('/periods/' + period.id + '/invites', { method: 'POST', json: { person_id: +pSel } }); render(); }
-			catch (e) { toast(e.message); }
-		} }, _t('Invite'));
+		/* invites: multi-select picker adds people one after another; the chip
+		   list underneath shows how many services each person already answered */
+		const chipsWrap = h('div', {});
+		const renderChips = () => put(chipsWrap, invites.length
+			? h('div', { class: 'lr-chips' }, ...invites.map(i => h('span', { class: 'lr-chip' }, i.person_name,
+				services.length && period.status === 'open'
+					? h('span', { class: 'lr-chip-prog', title: _t('answered') }, answeredOf(i.person_id) + '/' + services.length)
+					: null,
+				h('button', { class: 'lr-chip-x', 'aria-label': _t('Remove'), title: _t('Remove'), onclick: () => removeInvite(i) }, '×'))))
+			: emptyState(_t('Nobody invited yet.')));
 		const removeInvite = async (inv) => {
 			if (!confirm(_t('Remove {name} from this period?', { name: inv.person_name }))) return;
-			try { await api('/periods/' + period.id + '/invites/' + inv.id, { method: 'DELETE' }); render(); }
+			try {
+				await api('/periods/' + period.id + '/invites/' + inv.id, { method: 'DELETE' });
+				invites.splice(invites.indexOf(inv), 1);
+				invitedIds.delete(inv.person_id);
+				renderChips();
+			}
 			catch (e) { toast(e.message); }
 		};
+		const picker = personMultiSelect({
+			persons,
+			isSelected: (it) => invitedIds.has(it.id),
+			onAdd: async (p) => {
+				if (!p || invitedIds.has(p.id)) return;
+				try {
+					const row = await api('/periods/' + period.id + '/invites', { method: 'POST', json: { person_id: +p.id } });
+					invites.push(row);
+					invitedIds.add(row.person_id);
+					renderChips();
+				}
+				catch (e) { toast(e.message); }
+			},
+		});
+		const inviteAll = async (e) => {
+			e.target.disabled = true;
+			try {
+				const r = await api('/periods/' + period.id + '/invites/bulk', { method: 'POST', json: { all: true } });
+				toast(r.invited ? _t('{n} messdiener invited', { n: r.invited }) : _t('No new messdiener to invite'), false);
+				render();
+			} catch (err) { toast(err.message); e.target.disabled = false; }
+		};
+		renderChips();
+		const fullyAnswered = services.length ? invites.filter(i => answeredOf(i.person_id) === services.length).length : 0;
 
 		put(body,
 			lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: period.title,
@@ -313,25 +388,22 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 						{ label: _t('Delete'), danger: true, onclick: delPeriod },
 					].filter(Boolean)),
 				] }),
+			lrFigures([
+				{ label: _t('Services'), value: services.length },
+				{ label: _t('Invited'), value: invites.length },
+				{ label: _t('Fully answered'), value: fullyAnswered + '/' + invites.length, state: fullyAnswered >= invites.length ? 'ok' : 'warn' },
+			]),
 			h('h2', { class: 'lr-section' }, _t('Services'), ' ',
 				h('button', { class: 'lr-btn secondary lr-btn-sm', onclick: () => location.hash = '#/dienst-neu/' + period.id }, _t('New service'))),
 			(() => {
-				const lv = listView({
-					scope: 'verwaltung-services',
-					search: { placeholder: _t('Search services …'), text: s => [s.title, s.location_name].filter(Boolean).join(' ') },
-					sorts: [{ key: 'date', label: _t('Date'), value: s => s.service_date || '' }],
-					card: (s) => serviceCard(s, true),
-					empty: _t('No services yet.'),
-				});
+				const lv = serviceListView('verwaltung-services', true, _t('No services yet.'));
 				lv.setRows(services);
 				return lv.el;
 			})(),
-			h('h2', { class: 'lr-section' }, _t('Invited people')),
-			h('div', { class: 'lr-form lr-formgrid' },
-				field(_t('Person'), personPicker({ persons, onChange: (id) => { pSel = id; } }), 6), formActions(addInvite)),
-			invites.length ? h('div', { class: 'lr-chips' }, ...invites.map(i => h('span', { class: 'lr-chip' }, i.person_name,
-				h('button', { class: 'lr-chip-x', 'aria-label': _t('Remove'), title: _t('Remove'), onclick: () => removeInvite(i) }, '×'))))
-				: emptyState(_t('Nobody invited yet.')));
+			h('h2', { class: 'lr-section' }, _t('Invited people'), ' ',
+				h('button', { class: 'lr-btn secondary lr-btn-sm', title: _t('All active people with a default Kirchort on their person record'), onclick: inviteAll }, _t('Invite all messdiener'))),
+			h('div', { class: 'lr-form lr-formgrid' }, field(_t('Person'), picker, 6)),
+			chipsWrap);
 	};
 
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Administration'),
@@ -342,57 +414,182 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 	await render();
 }
 
-/* ---- Availability matrix (managers) ---- */
+/* ---- Availability matrix (managers): persons × services grid ---- */
 async function viewMatrix(v, ME, { api }) {
 	let current = null;
+	let snap = null;
+	const printMatrix = () => {
+		if (!snap) return;
+		const { m, services, cells, assigned, open, hasAssigned } = snap;
+		const stateOf = (s, p) => (cells[s.id] || {})[p.id];
+		const assignedTo = (s, p) => (assigned[s.id] || []).includes(p.id);
+		const w = window.open('', '_blank');
+		if (!w) { toast(_t('Popup blocked – please allow popups')); return; }
+		const d = w.document;
+		d.title = _t('Altar server plan') + ' – ' + m.period.title;
+		const st = d.createElement('style');
+		st.textContent = '@page{size:landscape;margin:10mm}'
+			+ 'body{font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;margin:0;color:#181818}'
+			+ 'h1{font-size:17px;margin:0 0 2px}.meta{font-size:11px;color:#555;margin:0 0 10px}'
+			+ 'table{border-collapse:collapse;width:100%;font-size:10px}'
+			+ 'th,td{border:1px solid #c9c9c9;padding:3px 5px;text-align:center}'
+			+ 'th{background:#eee;font-size:9px}.sub{font-weight:400;font-size:8px;color:#555}'
+			+ 'tr>:first-child{text-align:left;font-weight:600}'
+			+ '.yes{background:#c4e6cd}.no{background:#f3c3be}.none{color:#999}'
+			+ '.as{background:#d7e5f7!important;border:2px solid #24477e;font-weight:700}'
+			+ '.foot td{font-weight:600;background:#f5f5f5}.legend{margin-top:8px;font-size:9px;color:#555}';
+		d.head.append(st);
+		const h1 = d.createElement('h1'); h1.textContent = d.title;
+		const meta = d.createElement('p'); meta.className = 'meta';
+		meta.textContent = _t('Availability') + ' · ' + _t('Printed on') + ' ' + new Date().toLocaleDateString(lrLocale());
+		const tbl = d.createElement('table');
+		const thr = d.createElement('tr');
+		const ph = d.createElement('th'); ph.textContent = _t('Person'); thr.append(ph);
+		for (const s of services) {
+			const th = d.createElement('th');
+			const dt = d.createElement('div'); dt.textContent = fmtDay(s.service_date);
+			const tt = d.createElement('div'); tt.className = 'sub'; tt.textContent = s.title;
+			th.append(dt, tt); thr.append(th);
+		}
+		const thead = d.createElement('thead'); thead.append(thr); tbl.append(thead);
+		const tb = d.createElement('tbody');
+		for (const p of m.persons) {
+			const tr = d.createElement('tr');
+			const nm = d.createElement('td'); nm.textContent = p.name; tr.append(nm);
+			for (const s of services) {
+				const td = d.createElement('td');
+				const st2 = stateOf(s, p);
+				const as = assignedTo(s, p);
+				td.className = (st2 || 'none') + (as ? ' as' : '');
+				td.textContent = (st2 === 'yes' ? '✓' : st2 === 'no' ? '✗' : '–') + (as ? ' ★' : '');
+				tr.append(td);
+			}
+			tb.append(tr);
+		}
+		tbl.append(tb);
+		const fr = d.createElement('tr'); fr.className = 'foot';
+		const fl = d.createElement('td'); fl.textContent = open ? _t('Yes / required') : _t('Assigned / required'); fr.append(fl);
+		for (const s of services) {
+			const td = d.createElement('td');
+			const n = open ? m.persons.filter(p => stateOf(s, p) === 'yes').length : (assigned[s.id] || []).length;
+			td.textContent = n + '/' + s.required; fr.append(td);
+		}
+		const tf = d.createElement('tfoot'); tf.append(fr); tbl.append(tf);
+		const leg = d.createElement('p'); leg.className = 'legend';
+		leg.textContent = '✓ ' + _t('can serve') + ' · ✗ ' + _t('cannot serve') + ' · – ' + _t('No answer')
+			+ (hasAssigned ? ' · ★ ' + _t('assigned') : '');
+		d.body.append(h1, meta, tbl, leg);
+		setTimeout(() => { w.focus(); w.print(); }, 60);
+	};
 	const body = h('div', {});
 	const render = async () => {
 		if (!current) { put(body, emptyState(_t('No periods.'))); return; }
 		const m = await api('/availability?period_id=' + current);
 		const open = m.period.status === 'open';
-		const setCell = async (s, p, state) => {
-			try { await api('/availability', { method: 'PUT', json: { service_id: s.id, person_id: p.id, state } }); render(); }
-			catch (e) { toast(e.message); }
+		if (!m.persons.length) { put(body, emptyState(_t('Nobody invited yet.'))); return; }
+		if (!m.services.length) { put(body, emptyState(_t('No services in this period.'))); return; }
+
+		const services = [...m.services].sort((a, b) =>
+			String(a.service_date).localeCompare(String(b.service_date))
+			|| String(a.start_time || '').localeCompare(String(b.start_time || '')));
+		const cells = m.cells || {};
+		const assigned = m.assigned || {};
+		const stateOf = (s, p) => (cells[s.id] || {})[p.id];
+		const assignedTo = (s, p) => (assigned[s.id] || []).includes(p.id);
+		const hasAssigned = Object.keys(assigned).length > 0;
+		snap = { m, services, cells, assigned, open, hasAssigned };
+
+		const cellEls = {}, footEls = {}, subEls = {};
+		const cellMark = (s, p) => {
+			const st = stateOf(s, p), as = assignedTo(s, p);
+			const cls = 'lr-mcell is-' + (st || 'none') + (as ? ' is-assigned' : '');
+			const label = p.name + ' – ' + fmtDay(s.service_date) + ' ' + s.title;
+			const content = [st === 'yes' ? '✓' : st === 'no' ? '✗' : '–',
+				as ? h('span', { class: 'lr-mcell-star', title: _t('Assigned') }, '★') : null];
+			if (open) {
+				return h('button', { type: 'button', class: cls, title: label,
+					'aria-label': label + ': ' + (st === 'yes' ? _t('Yes') : st === 'no' ? _t('No') : _t('No answer')),
+					onclick: () => cycle(s, p) }, ...content);
+			}
+			return h('span', { class: cls, title: label }, ...content);
 		};
-		const stateOf = (s, p) => (m.cells[s.id] || {})[p.id];
-		const answeredCells = m.services.reduce((n, s) => n + m.persons.filter(p => stateOf(s, p)).length, 0);
-		const lv = listView({
-			scope: 'matrix',
-			search: { placeholder: _t('Search people …'), text: p => p.name },
-			card: (p) => {
-				const answered = m.services.filter(s => stateOf(s, p)).length;
-				return itemCard({
-					title: p.name,
-					trailing: h('span', { class: 'lr-badge ' + (answered === m.services.length ? 'ok' : 'warn') }, answered + '/' + m.services.length),
-					sub: h('div', { class: 'lr-checklist' }, ...m.services.map(s => {
-						const st = stateOf(s, p);
-						return h('div', { class: 'lr-checkline' },
-							h('span', {}, [formatDate(s.service_date), s.start_time, s.title].filter(Boolean).join(' · ')
-								+ (s.location_name ? ' (' + s.location_name + ')' : '')),
-							h('span', { class: 'lr-checkline-r' },
-								st === 'yes' ? h('span', { class: 'lr-badge ok' }, _t('Yes'))
-									: st === 'no' ? h('span', { class: 'lr-badge fail' }, _t('No'))
-									: h('span', { class: 'lr-muted' }, '–'),
-								open ? h('button', { class: 'lr-btn quiet', title: _t('Yes'), onclick: () => setCell(s, p, st === 'yes' ? null : 'yes') }, '✓') : null,
-								open ? h('button', { class: 'lr-btn quiet', title: _t('No'), onclick: () => setCell(s, p, st === 'no' ? null : 'no') }, '✗') : null));
-					})),
-				});
-			},
-			empty: _t('No people found.'),
-		});
-		lv.setRows(m.persons);
+		const footMark = (s) => {
+			const n = open
+				? m.persons.filter(p => stateOf(s, p) === 'yes').length
+				: (assigned[s.id] || []).length;
+			const state = n >= s.required ? 'ok' : n > 0 ? 'warn' : 'fail';
+			return h('span', { class: 'lr-badge ' + state }, n + '/' + s.required);
+		};
+		const rowSub = (p) => h('div', { class: 'lr-small lr-muted' },
+			open
+				? _t('Answered {done}/{total}', { done: services.filter(s => stateOf(s, p)).length, total: services.length })
+				: _t('{n} duties', { n: services.filter(s => assignedTo(s, p)).length }));
+		const refresh = (s, p) => {
+			put(cellEls[s.id][p.id], cellMark(s, p));
+			put(footEls[s.id], footMark(s));
+			put(subEls[p.id], rowSub(p));
+		};
+		const cycle = async (s, p) => {
+			const prev = stateOf(s, p);
+			const next = prev === 'yes' ? 'no' : prev === 'no' ? null : 'yes';
+			cells[s.id] = { ...(cells[s.id] || {}), [p.id]: next };
+			refresh(s, p);
+			try {
+				await api('/availability', { method: 'PUT', json: { service_id: s.id, person_id: p.id, state: next } });
+			} catch (e) {
+				cells[s.id][p.id] = prev;
+				refresh(s, p);
+				toast(e.message);
+			}
+		};
+
+		const table = h('table', { class: 'lr-table lr-matrix lr-keep-table' },
+			h('thead', {}, h('tr', {},
+				h('th', {}, _t('Person')),
+				...services.map(s => h('th', { 'data-card-label': fmtDay(s.service_date) + ' ' + s.title },
+					h('div', {}, fmtDay(s.service_date)),
+					h('div', { class: 'lr-matrix-sub' }, s.title + (s.location_name ? ' · ' + s.location_name : '')))))),
+			h('tbody', {}, ...m.persons.map(p => {
+				subEls[p.id] = h('div', {});
+				return h('tr', {},
+					h('td', {}, h('strong', {}, p.name), subEls[p.id]),
+					...services.map(s => {
+						const wrap = h('div', { class: 'lr-actions' });
+						(cellEls[s.id] = cellEls[s.id] || {})[p.id] = wrap;
+						return h('td', {}, wrap);
+					}));
+			})),
+			h('tfoot', {}, h('tr', {},
+				h('td', {}, open ? _t('Yes / required') : _t('Assigned / required')),
+				...services.map(s => footEls[s.id] = h('td', {})))));
+		for (const s of services) {
+			for (const p of m.persons) put(cellEls[s.id][p.id], cellMark(s, p));
+			put(footEls[s.id], footMark(s));
+		}
+		for (const p of m.persons) put(subEls[p.id], rowSub(p));
+
+		const answeredCells = services.reduce((n, s) => n + m.persons.filter(p => stateOf(s, p)).length, 0);
+		const legend = (cls, mark, label) => h('span', {}, h('span', { class: cls }, mark), ' ', label);
 		put(body,
 			open ? null : h('p', { class: 'lr-muted' }, _t('Poll is closed – answers are read-only.')),
-			!m.persons.length ? emptyState(_t('Nobody invited yet.'))
-				: !m.services.length ? emptyState(_t('No services in this period.'))
-				: h('div', {}, lrFigures([
-					{ label: _t('People'), value: m.persons.length },
-					{ label: _t('Fully answered'), value: m.persons.filter(p => m.services.every(s => stateOf(s, p))).length, state: 'ok' },
-					{ label: _t('Missing answers'), value: m.persons.length * m.services.length - answeredCells, state: m.persons.length * m.services.length > answeredCells ? 'warn' : 'ok' },
-				]), lv.el));
+			lrFigures([
+				{ label: _t('People'), value: m.persons.length },
+				{ label: _t('Fully answered'), value: m.persons.filter(p => services.every(s => stateOf(s, p))).length, state: 'ok' },
+				{ label: _t('Missing answers'), value: m.persons.length * services.length - answeredCells, state: m.persons.length * services.length > answeredCells ? 'warn' : 'ok' },
+			]),
+			h('div', { class: 'lr-tablewrap lr-matrixwrap' }, table),
+			h('div', { class: 'lr-matrix-legend' },
+				legend('lr-mcell is-yes', '✓', _t('can serve')),
+				legend('lr-mcell is-no', '✗', _t('cannot serve')),
+				legend('lr-mcell is-none', '–', _t('No answer')),
+				hasAssigned ? legend('lr-mcell is-yes is-assigned', '★', _t('assigned')) : null,
+				open ? h('span', { class: 'lr-no-print' }, _t('Click a cell to cycle: yes → no → no answer')) : null));
 	};
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Availability'),
-		actions: [periodSelect(api, null, (id) => { current = id; render(); })] }), body);
+		actions: [
+			periodSelect(api, null, (id) => { current = id; render(); }),
+			h('button', { class: 'lr-btn secondary lr-no-print', onclick: printMatrix }, _t('Print / PDF')),
+		] }), body);
 	await render();
 }
 
@@ -437,10 +634,11 @@ async function viewStatistik(v, ME, { api }) {
 
 /* ---- Locations (Kirchorte) ---- */
 async function viewOrte(v, ME, { api }) {
+	if (!ME.caps['messdiener.manage']) { location.hash = '#/plan'; return; }
 	const reload = () => viewOrte(v, ME, { api });
 	const locs = await api('/locations');
 	const del = async (l) => {
-		if (!confirm(_t('Delete location "{name}"? Services at it keep their reference.', { name: l.name }))) return;
+		if (!confirm(_t('Delete location "{name}"?', { name: l.name }))) return;
 		try { await api('/locations/' + l.id, { method: 'DELETE' }); reload(); }
 		catch (e) { toast(e.message); }
 	};
@@ -449,28 +647,28 @@ async function viewOrte(v, ME, { api }) {
 		catch (e) { toast(e.message); }
 	};
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Locations'),
-		actions: ME.caps['messdiener.manage'] ? [h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/ort-neu' }, _t('New location'))] : [] }),
-		locs.length ? h('div', { class: 'lr-cardsgrid' }, ...locs.map(l => itemCard({
-			title: l.name,
-			trailing: badge(l.active ? 'aktiv' : 'inaktiv'),
-			meta: l.address,
-			actions: [menuButton(_t('Actions'), [
-				{ label: l.active ? _t('Deactivate') : _t('Activate'), onclick: () => toggle(l) },
-				{ label: _t('Delete'), danger: true, onclick: () => del(l) },
-			])],
-		})))
+		actions: [h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/ort-neu' }, _t('New location'))] }),
+		locs.length ? h('table', { class: 'lr-table' },
+			h('thead', {}, h('tr', {}, h('th', {}, _t('Location')), h('th', {}, _t('Status')), h('th', {}))),
+			h('tbody', {}, ...locs.map(l => h('tr', {},
+				leadCell(l.name, l.address),
+				h('td', {}, badge(l.active ? 'aktiv' : 'inaktiv')),
+				h('td', { class: 'lr-actions' }, menuButton(_t('Actions'), [
+					{ label: l.active ? _t('Deactivate') : _t('Activate'), onclick: () => toggle(l) },
+					{ label: _t('Delete'), danger: true, onclick: () => del(l) },
+				]))))))
 			: emptyState(_t('No locations yet.')));
 }
 
 async function viewOrtNeu(v, ME, { api }) {
-	if (!ME.caps['messdiener.manage']) { location.hash = '#/orte'; return; }
-	const nameI = h('input', {}), addrI = h('input', {});
+	if (!ME.caps['messdiener.manage']) { location.hash = '#/plan'; return; }
+	const nameI = h('input', { maxlength: 255 }), addrI = h('input', { maxlength: 500 });
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('New location') }),
 		h('div', { class: 'lr-form lr-formgrid' }, field(_t('Name'), nameI, 4), field(_t('Address'), addrI, 6),
 			formActions(
 				h('button', { class: 'lr-btn', onclick: async () => {
 					if (!nameI.value.trim()) { toast(_t('Name ist erforderlich')); return; }
-					try { await api('/locations', { method: 'POST', json: { name: nameI.value, address: addrI.value || null } }); toast(_t('Created'), false); location.hash = '#/orte'; }
+					try { await api('/locations', { method: 'POST', json: { name: nameI.value.trim(), address: addrI.value.trim() || null } }); toast(_t('Created'), false); location.hash = '#/orte'; }
 					catch (e) { toast(e.message); }
 				} }, _t('Create')),
 				h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/orte' }, _t('Cancel')))));

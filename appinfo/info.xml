@@ -21,7 +21,7 @@ Duty planning for altar servers:
 • Statistics on duties per server
 
 Requires the Leiterrunde app for persons, roles and permissions.]]></description>
-	<version>0.0.8</version>
+	<version>0.0.9</version>
 	<licence>agpl</licence>
 	<author>Leiterrunde</author>
 	<namespace>LeiterrundeMessdienerplan</namespace>
@@ -29,6 +29,9 @@ Requires the Leiterrunde app for persons, roles and permissions.]]></description
 	<bugs>https://github.com/ollimaz/leiterrunde_messdienerplan/issues</bugs>
 	<repository>https://github.com/ollimaz/leiterrunde_messdienerplan</repository>
 	<dependencies>
+		<database>mysql</database>
+		<database>pgsql</database>
+		<database>sqlite</database>
 		<nextcloud min-version="29" max-version="36"/>
 		<app min-version="0.0.12">leiterrunde</app>
 	</dependencies>

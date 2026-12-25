@@ -28,6 +28,9 @@ Requires the Leiterrunde app for persons, roles and permissions.]]></description
 	<category>organization</category>
 	<bugs>https://github.com/ollimaz/leiterrunde_messdienerplan/issues</bugs>
 	<repository>https://github.com/ollimaz/leiterrunde_messdienerplan</repository>
+	<screenshot small-thumbnail="https://raw.githubusercontent.com/ollimaz/leiterrunde_messdienerplan/main/.github/screenshots/dienstplan-klein.png">https://raw.githubusercontent.com/ollimaz/leiterrunde_messdienerplan/main/.github/screenshots/dienstplan.png</screenshot>
+	<screenshot small-thumbnail="https://raw.githubusercontent.com/ollimaz/leiterrunde_messdienerplan/main/.github/screenshots/verfuegbarkeit-klein.png">https://raw.githubusercontent.com/ollimaz/leiterrunde_messdienerplan/main/.github/screenshots/verfuegbarkeit.png</screenshot>
+	<screenshot small-thumbnail="https://raw.githubusercontent.com/ollimaz/leiterrunde_messdienerplan/main/.github/screenshots/verwaltung-klein.png">https://raw.githubusercontent.com/ollimaz/leiterrunde_messdienerplan/main/.github/screenshots/verwaltung.png</screenshot>
 	<dependencies>
 		<database>mysql</database>
 		<database>pgsql</database>

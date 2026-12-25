@@ -144,7 +144,10 @@
         "Status": "Status",
         "Print / PDF": "Drucken / PDF",
         "Printed on": "Gedruckt am",
-        "Popup blocked – please allow popups": "Popup blockiert – bitte Popups erlauben"
+        "Popup blocked – please allow popups": "Popup blockiert – bitte Popups erlauben",
+        "Apply to all periods.": "Gelten für alle Zeiträume.",
+        "Services and invitations": "Dienste und Einladungen",
+        "Delete period": "Zeitraum löschen"
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

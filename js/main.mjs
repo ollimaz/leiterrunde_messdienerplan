@@ -10,10 +10,7 @@ const APP = 'leiterrunde_messdienerplan';
 const NAV = [
 	{ route: '#/plan', label: _t('Plan'), cap: 'messdiener.read', icon: 'calendar' },
 	{ route: '#/mein', label: _t('My duties'), icon: 'account' },
-	{ route: '#/verwaltung', label: _t('Administration'), cap: 'messdiener.manage', section: _t('Management'), icon: 'clipboard' },
-	{ route: '#/matrix', label: _t('Availability'), cap: 'messdiener.manage', icon: 'people' },
-	{ route: '#/statistik', label: _t('Statistics'), cap: 'messdiener.manage', icon: 'dashboard' },
-	{ route: '#/orte', label: _t('Locations'), cap: 'messdiener.manage', icon: 'list' },
+	{ route: '#/verwaltung', label: _t('Administration'), cap: 'messdiener.manage', icon: 'clipboard' },
 ];
 
 let selectedLocation = '';
@@ -43,6 +40,44 @@ function periodSelect(api, current, onChange) {
 	});
 	return sel;
 }
+
+/**
+ * Frame of the administration: the period is chosen once and stays the same
+ * in all views. draw(body, periodId, reload) fills the view.
+ */
+async function managePage(v, ME, api, current, draw, { withPeriod = true, action = null } = {}) {
+	if (!ME.caps['messdiener.manage']) { location.hash = '#/plan'; return; }
+	const body = h('div', {});
+	const tab = (hash, label) => h('button', { type: 'button', class: hash === current ? 'active' : '', 'aria-current': hash === current ? 'page' : 'false', onclick: () => { location.hash = hash; } }, label);
+	const actions = action ? [action] : [];
+	const show = () => { // its own box, so that a slow answer never lands in another period
+		const box = h('div', {});
+		put(body, box);
+		return draw(box, selectedPeriod, reload);
+	};
+	const reload = () => managePage(v, ME, api, current, draw, { withPeriod, action });
+	if (withPeriod) {
+		const list = await periods(api, true);
+		const wanted = +location.hash.split('/')[2] || selectedPeriod;
+		selectedPeriod = (list.find(p => p.id === wanted) || list[0] || {}).id || null;
+		if (list.length) actions.unshift(h('select', { 'aria-label': _t('Period'), style: 'width:auto', onchange: async (e) => {
+			selectedPeriod = +e.target.value;
+			if (+location.hash.split('/')[2]) { location.hash = current; return; }
+			try { await show(); } catch (err) { toast(err.message); }
+		} }, ...list.map(p => h('option', { value: p.id, selected: p.id === selectedPeriod ? '' : null }, p.title + (p.status === 'closed' ? ' (' + _t('closed') + ')' : '')))));
+	}
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Administration'), actions }),
+		h('div', { class: 'lr-tabs' },
+			tab('#/verwaltung', _t('Services and invitations')),
+			tab('#/verwaltung/verfuegbarkeit', _t('Availability')),
+			tab('#/verwaltung/statistik', _t('Statistics')),
+			tab('#/verwaltung/orte', _t('Locations'))),
+		body);
+	if (withPeriod && !selectedPeriod) { put(body, emptyState(_t('No periods yet. Create one above.'))); return; }
+	await show();
+}
+
+const newPeriodButton = () => h('button', { class: 'lr-btn secondary', onclick: () => { location.hash = '#/verwaltung/zeitraum-neu'; } }, _t('New period'));
 
 function fillBadge(s) {
 	const n = s.assigned.length;
@@ -288,15 +323,7 @@ async function viewMein(v, ME, { api }) {
 
 /* ---- Administration: periods, services (with recurrence), invites ---- */
 async function viewVerwaltung(v, ME, { api, coreApi }) {
-	let current = +location.hash.split('/')[2] || null;
-	const body = h('div', {});
-	const render = async () => {
-		const list = await periods(api, true);
-		if (!current && list.length) current = list[0].id;
-		if (!current) {
-			put(body, emptyState(_t('No periods yet. Create one above.')));
-			return;
-		}
+	await managePage(v, ME, api, '#/verwaltung', async (body, current, reload) => {
 		const [period, services, invites, persons, matrix] = await Promise.all([
 			api('/periods/' + current),
 			api('/services?period_id=' + current),
@@ -309,7 +336,7 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 
 		const delPeriod = async () => {
 			if (!confirm(_t('Delete period "{title}" incl. services and answers?', { title: period.title }))) return;
-			try { await api('/periods/' + period.id, { method: 'DELETE' }); periodsCache = null; current = null; render(); }
+			try { await api('/periods/' + period.id, { method: 'DELETE' }); selectedPeriod = null; if (location.hash === '#/verwaltung') reload(); else location.hash = '#/verwaltung'; }
 			catch (e) { toast(e.message); }
 		};
 		const toggle = async () => {
@@ -321,7 +348,7 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 					await api('/periods/' + period.id + '/reopen', { method: 'POST', json: {} });
 					toast(_t('Period reopened'), false);
 				}
-				periodsCache = null; render();
+				reload();
 			} catch (e) { toast(e.message); }
 		};
 		const reassign = async () => {
@@ -329,7 +356,7 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 				const r = await api('/periods/' + period.id + '/assign', { method: 'POST', json: {} });
 				const gaps = Object.keys(r.unfilled || {}).length;
 				toast(_t('{n} assignments made', { n: r.assigned }) + (gaps ? ' — ' + _t('{n} services understaffed', { n: gaps }) : ''), false);
-				render();
+				reload();
 			} catch (e) { toast(e.message); }
 		};
 
@@ -372,29 +399,29 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			try {
 				const r = await api('/periods/' + period.id + '/invites/bulk', { method: 'POST', json: { all: true } });
 				toast(r.invited ? _t('{n} messdiener invited', { n: r.invited }) : _t('No new messdiener to invite'), false);
-				render();
+				reload();
 			} catch (err) { toast(err.message); e.target.disabled = false; }
 		};
 		renderChips();
 		const fullyAnswered = services.length ? invites.filter(i => answeredOf(i.person_id) === services.length).length : 0;
 
 		put(body,
-			lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: period.title,
-				lede: period.status === 'open' ? _t('Poll is open – invited people can answer.') : _t('Poll closed – assignment done.'),
-				actions: [
+			h('div', { class: 'lr-periodhead', style: 'margin:0 0 16px' },
+				h('div', {}, period.status === 'open' ? badge('open') : null, ' ',
+					period.status === 'open' ? _t('Poll is open – invited people can answer.') : _t('Poll closed – assignment done.')),
+				h('div', { class: 'lr-actions', style: 'display:flex;gap:8px' },
 					h('button', { class: 'lr-btn', onclick: toggle }, period.status === 'open' ? _t('Close & assign') : _t('Reopen')),
 					menuButton(_t('Actions'), [
 						period.status === 'closed' ? { label: _t('Re-run assignment'), onclick: reassign } : null,
-						{ label: _t('Delete'), danger: true, onclick: delPeriod },
-					].filter(Boolean)),
-				] }),
+						{ label: _t('Delete period'), danger: true, onclick: delPeriod },
+					].filter(Boolean)))),
 			lrFigures([
 				{ label: _t('Services'), value: services.length },
 				{ label: _t('Invited'), value: invites.length },
 				{ label: _t('Fully answered'), value: fullyAnswered + '/' + invites.length, state: fullyAnswered >= invites.length ? 'ok' : 'warn' },
 			]),
 			h('h2', { class: 'lr-section' }, _t('Services'), ' ',
-				h('button', { class: 'lr-btn secondary lr-btn-sm', onclick: () => location.hash = '#/dienst-neu/' + period.id }, _t('New service'))),
+				h('button', { class: 'lr-btn secondary lr-btn-sm', onclick: () => location.hash = '#/verwaltung/dienst-neu/' + period.id }, _t('New service'))),
 			(() => {
 				const lv = serviceListView('verwaltung-services', true, _t('No services yet.'));
 				lv.setRows(services);
@@ -404,19 +431,11 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 				h('button', { class: 'lr-btn secondary lr-btn-sm', title: _t('All active people with a default Kirchort on their person record'), onclick: inviteAll }, _t('Invite all messdiener'))),
 			h('div', { class: 'lr-form lr-formgrid' }, field(_t('Person'), picker, 6)),
 			chipsWrap);
-	};
-
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Administration'),
-		actions: [h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/zeitraum-neu' }, _t('New period'))] }),
-		h('div', { class: 'lr-form lr-formgrid' },
-			field(_t('Period'), periodSelect(api, null, (id) => { current = id; render(); }), 4)),
-		body);
-	await render();
+	}, { action: newPeriodButton() });
 }
 
 /* ---- Availability matrix (managers): persons × services grid ---- */
 async function viewMatrix(v, ME, { api }) {
-	let current = null;
 	let snap = null;
 	const printMatrix = () => {
 		if (!snap) return;
@@ -481,9 +500,8 @@ async function viewMatrix(v, ME, { api }) {
 		d.body.append(h1, meta, tbl, leg);
 		setTimeout(() => { w.focus(); w.print(); }, 60);
 	};
-	const body = h('div', {});
-	const render = async () => {
-		if (!current) { put(body, emptyState(_t('No periods.'))); return; }
+	await managePage(v, ME, api, '#/verwaltung/verfuegbarkeit', async (body, current) => {
+		snap = null;
 		const m = await api('/availability?period_id=' + current);
 		const open = m.period.status === 'open';
 		if (!m.persons.length) { put(body, emptyState(_t('Nobody invited yet.'))); return; }
@@ -571,7 +589,9 @@ async function viewMatrix(v, ME, { api }) {
 		const answeredCells = services.reduce((n, s) => n + m.persons.filter(p => stateOf(s, p)).length, 0);
 		const legend = (cls, mark, label) => h('span', {}, h('span', { class: cls }, mark), ' ', label);
 		put(body,
-			open ? null : h('p', { class: 'lr-muted' }, _t('Poll is closed – answers are read-only.')),
+			h('div', { class: 'lr-periodhead', style: 'margin:0 0 16px' },
+				h('div', { class: 'lr-muted' }, open ? _t('Click a cell to cycle: yes → no → no answer') : _t('Poll is closed – answers are read-only.')),
+				h('button', { class: 'lr-btn secondary lr-no-print', onclick: printMatrix }, _t('Print / PDF'))),
 			lrFigures([
 				{ label: _t('People'), value: m.persons.length },
 				{ label: _t('Fully answered'), value: m.persons.filter(p => services.every(s => stateOf(s, p))).length, state: 'ok' },
@@ -582,23 +602,13 @@ async function viewMatrix(v, ME, { api }) {
 				legend('lr-mcell is-yes', '✓', _t('can serve')),
 				legend('lr-mcell is-no', '✗', _t('cannot serve')),
 				legend('lr-mcell is-none', '–', _t('No answer')),
-				hasAssigned ? legend('lr-mcell is-yes is-assigned', '★', _t('assigned')) : null,
-				open ? h('span', { class: 'lr-no-print' }, _t('Click a cell to cycle: yes → no → no answer')) : null));
-	};
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Availability'),
-		actions: [
-			periodSelect(api, null, (id) => { current = id; render(); }),
-			h('button', { class: 'lr-btn secondary lr-no-print', onclick: printMatrix }, _t('Print / PDF')),
-		] }), body);
-	await render();
+				hasAssigned ? legend('lr-mcell is-yes is-assigned', '★', _t('assigned')) : null));
+	});
 }
 
 /* ---- Statistics ---- */
 async function viewStatistik(v, ME, { api }) {
-	let current = null;
-	const body = h('div', {});
-	const render = async () => {
-		if (!current) { put(body, emptyState(_t('No periods.'))); return; }
+	await managePage(v, ME, api, '#/verwaltung/statistik', async (body, current) => {
 		const st = await api('/stats?period_id=' + current);
 		const locRows = Object.entries(st.by_location).map(([name, d]) => h('tr', {},
 			h('td', {}, name), h('td', { class: 'num' }, d.services), h('td', { class: 'num' }, d.filled + '/' + d.slots)));
@@ -626,38 +636,35 @@ async function viewStatistik(v, ME, { api }) {
 					h('td', {}, formatDate(s.date)), h('td', {}, s.title), h('td', {}, s.location || ''),
 					h('td', { class: 'num' }, s.yes), h('td', { class: 'num' }, s.assigned + '/' + s.required)))))
 				: emptyState(_t('No services.')));
-	};
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Statistics'),
-		actions: [periodSelect(api, null, (id) => { current = id; render(); })] }), body);
-	await render();
+	});
 }
 
 /* ---- Locations (Kirchorte) ---- */
 async function viewOrte(v, ME, { api }) {
-	if (!ME.caps['messdiener.manage']) { location.hash = '#/plan'; return; }
-	const reload = () => viewOrte(v, ME, { api });
-	const locs = await api('/locations');
-	const del = async (l) => {
-		if (!confirm(_t('Delete location "{name}"?', { name: l.name }))) return;
-		try { await api('/locations/' + l.id, { method: 'DELETE' }); reload(); }
-		catch (e) { toast(e.message); }
-	};
-	const toggle = async (l) => {
-		try { await api('/locations/' + l.id, { method: 'PUT', json: { active: !l.active } }); reload(); }
-		catch (e) { toast(e.message); }
-	};
-	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Locations'),
-		actions: [h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/ort-neu' }, _t('New location'))] }),
-		locs.length ? h('table', { class: 'lr-table' },
-			h('thead', {}, h('tr', {}, h('th', {}, _t('Location')), h('th', {}, _t('Status')), h('th', {}))),
-			h('tbody', {}, ...locs.map(l => h('tr', {},
-				leadCell(l.name, l.address),
-				h('td', {}, badge(l.active ? 'aktiv' : 'inaktiv')),
-				h('td', { class: 'lr-actions' }, menuButton(_t('Actions'), [
-					{ label: l.active ? _t('Deactivate') : _t('Activate'), onclick: () => toggle(l) },
-					{ label: _t('Delete'), danger: true, onclick: () => del(l) },
-				]))))))
-			: emptyState(_t('No locations yet.')));
+	await managePage(v, ME, api, '#/verwaltung/orte', async (body, _period, reload) => {
+		const locs = await api('/locations');
+		const del = async (l) => {
+			if (!confirm(_t('Delete location "{name}"?', { name: l.name }))) return;
+			try { await api('/locations/' + l.id, { method: 'DELETE' }); reload(); }
+			catch (e) { toast(e.message); }
+		};
+		const toggle = async (l) => {
+			try { await api('/locations/' + l.id, { method: 'PUT', json: { active: !l.active } }); reload(); }
+			catch (e) { toast(e.message); }
+		};
+		put(body,
+			h('p', { class: 'lr-muted' }, _t('Apply to all periods.')),
+			locs.length ? h('table', { class: 'lr-table' },
+				h('thead', {}, h('tr', {}, h('th', {}, _t('Location')), h('th', {}, _t('Status')), h('th', {}))),
+				h('tbody', {}, ...locs.map(l => h('tr', {},
+					leadCell(l.name, l.address),
+					h('td', {}, badge(l.active ? 'aktiv' : 'inaktiv')),
+					h('td', { class: 'lr-actions' }, menuButton(_t('Actions'), [
+						{ label: l.active ? _t('Deactivate') : _t('Activate'), onclick: () => toggle(l) },
+						{ label: _t('Delete'), danger: true, onclick: () => del(l) },
+					]))))))
+				: emptyState(_t('No locations yet.')));
+	}, { withPeriod: false, action: h('button', { class: 'lr-btn secondary', onclick: () => { location.hash = '#/verwaltung/ort-neu'; } }, _t('New location')) });
 }
 
 async function viewOrtNeu(v, ME, { api }) {
@@ -668,15 +675,15 @@ async function viewOrtNeu(v, ME, { api }) {
 			formActions(
 				h('button', { class: 'lr-btn', onclick: async () => {
 					if (!nameI.value.trim()) { toast(_t('Name ist erforderlich')); return; }
-					try { await api('/locations', { method: 'POST', json: { name: nameI.value.trim(), address: addrI.value.trim() || null } }); toast(_t('Created'), false); location.hash = '#/orte'; }
+					try { await api('/locations', { method: 'POST', json: { name: nameI.value.trim(), address: addrI.value.trim() || null } }); toast(_t('Created'), false); location.hash = '#/verwaltung/orte'; }
 					catch (e) { toast(e.message); }
 				} }, _t('Create')),
-				h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/orte' }, _t('Cancel')))));
+				h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/verwaltung/orte' }, _t('Cancel')))));
 }
 
 async function viewDienstNeu(v, ME, { api }) {
 	if (!ME.caps['messdiener.manage']) { location.hash = '#/verwaltung'; return; }
-	const pid = +location.hash.split('/')[2] || null;
+	const pid = +location.hash.split('/')[3] || null;
 	const [locs, list] = await Promise.all([api('/locations'), periods(api, true)]);
 	const period = list.find(p => p.id === pid) || list[0];
 	if (!period) { location.hash = '#/verwaltung'; return; }
@@ -718,6 +725,15 @@ async function viewZeitraumNeu(v, ME, { api }) {
 				h('button', { class: 'lr-btn secondary', onclick: () => location.hash = '#/verwaltung' }, _t('Cancel')))));
 }
 
+/** Old addresses, still used in bookmarks. */
+const MOVED = Object.fromEntries(Object.entries({
+	'#/matrix': '#/verwaltung/verfuegbarkeit',
+	'#/statistik': '#/verwaltung/statistik',
+	'#/orte': '#/verwaltung/orte',
+	'#/ort-neu': '#/verwaltung/ort-neu',
+	'#/zeitraum-neu': '#/verwaltung/zeitraum-neu',
+}).map(([from, to]) => [from, async () => { location.replace(to); }]));
+
 mountApp({
 	appId: APP,
 	title: _t('Altar server plan'),
@@ -730,12 +746,13 @@ mountApp({
 		'#/dienst': viewDienst,
 		'#/mein': viewMein,
 		'#/verwaltung': viewVerwaltung,
-		'#/dienst-neu': viewDienstNeu,
-		'#/zeitraum-neu': viewZeitraumNeu,
-		'#/matrix': viewMatrix,
-		'#/statistik': viewStatistik,
-		'#/orte': viewOrte,
-		'#/ort-neu': viewOrtNeu,
+		'#/verwaltung/dienst-neu': viewDienstNeu,
+		'#/verwaltung/zeitraum-neu': viewZeitraumNeu,
+		'#/verwaltung/verfuegbarkeit': viewMatrix,
+		'#/verwaltung/statistik': viewStatistik,
+		'#/verwaltung/orte': viewOrte,
+		'#/verwaltung/ort-neu': viewOrtNeu,
+		...MOVED,
 	},
 	defaultRoute: '#/plan',
 });

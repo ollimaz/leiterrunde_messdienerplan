@@ -11,7 +11,7 @@ function setup() {
 	let config;
 	const pickers = [];
 	const toasts = [];
-	const location = { hash: '#/dienst/1' };
+	const location = { hash: '#/dienst/1', replace(to) { this.hash = to; } };
 	const h = (tag, attrs = {}, ...children) => ({ tag, attrs, children: children.flat().filter(Boolean),
 		append(...items) { this.children.push(...items); },
 		replaceChildren(...items) { this.children = items.filter(Boolean); },
@@ -112,7 +112,7 @@ test('assignment suggestions show answers and can include people from other Kirc
 test('availability matrix keeps a horizontal table layout', async () => {
 	const { config, api, h } = setup();
 	const view = h('div');
-	await config.routes['#/matrix'](view, me, { api });
+	await config.routes['#/verwaltung/verfuegbarkeit'](view, me, { api });
 	await new Promise(resolve => setImmediate(resolve));
 	const table = find(view, n => n.tag === 'table');
 	assert.match(table.attrs.class, /lr-matrix/);
@@ -139,20 +139,20 @@ const button = (node, label) => find(node, n => n.tag === 'button' && n.children
 
 test('managers see the Kirchorte with their status and can open the form', async () => {
 	const { config, api, h, location } = setup();
-	const nav = config.nav.find(n => n.route === '#/orte');
+	const nav = config.nav.find(n => n.route === '#/verwaltung');
 	assert.equal(nav.cap, 'messdiener.manage');
 	const view = h('div');
-	await config.routes['#/orte'](view, me, { api });
+	await config.routes['#/verwaltung/orte'](view, me, { api });
 	assert.equal(find(view, n => n.tag === 'tbody').children.length, 2);
 	view.children[0].attrs.actions[0].attrs.onclick();
-	assert.equal(location.hash, '#/ort-neu');
+	assert.equal(location.hash, '#/verwaltung/ort-neu');
 });
 
 test('Kirchorte pages are closed without the manage right', async () => {
 	const { config, h, location } = setup();
 	const reader = { caps: { 'messdiener.read': true } };
 	const api = async () => { throw new Error('must not be called'); };
-	for (const route of ['#/orte', '#/ort-neu']) {
+	for (const route of ['#/verwaltung/orte', '#/verwaltung/ort-neu', '#/verwaltung/statistik']) {
 		location.hash = route;
 		const view = h('div');
 		await config.routes[route](view, reader, { api });
@@ -166,9 +166,9 @@ test('a new Kirchort is validated and errors are shown', async () => {
 	const calls = [];
 	let fail = true;
 	const api = async (path, opts) => { calls.push([path, opts.method, { ...opts.json }]); if (fail) throw new Error('Server says no'); };
-	location.hash = '#/ort-neu';
+	location.hash = '#/verwaltung/ort-neu';
 	const view = h('div');
-	await config.routes['#/ort-neu'](view, me, { api });
+	await config.routes['#/verwaltung/ort-neu'](view, me, { api });
 	const input = find(view, n => n.tag === 'input');
 	const address = find(view, n => n.tag === 'input' && n !== input);
 	const create = button(view, 'Create');
@@ -179,9 +179,32 @@ test('a new Kirchort is validated and errors are shown', async () => {
 	input.value = ' St. Beispiel ';
 	await create.attrs.onclick();
 	assert.deepEqual(toasts.at(-1), ['Server says no', true]);
-	assert.equal(location.hash, '#/ort-neu');
+	assert.equal(location.hash, '#/verwaltung/ort-neu');
 	fail = false;
 	await create.attrs.onclick();
 	assert.deepEqual(calls.at(-1), ['/locations', 'POST', { name: 'St. Beispiel', address: null }]);
-	assert.equal(location.hash, '#/orte');
+	assert.equal(location.hash, '#/verwaltung/orte');
+});
+
+test('the chosen period stays while switching views, and old addresses still work', async () => {
+	const { config, h, location } = setup();
+	const asked = [];
+	const api = async path => {
+		asked.push(path);
+		if (path === '/periods') return [{ id: 2, title: 'November' }, { id: 3, title: 'December' }];
+		if (path.startsWith('/stats?')) return { services: 0, slots: 0, filled: 0, invited: 0, responded: 0, per_person: [], per_service: [], by_location: {} };
+		if (path.startsWith('/availability?')) return { period: { id: 3, status: 'open' }, persons: [], services: [], cells: {} };
+		throw new Error(path);
+	};
+	location.hash = '#/verwaltung/statistik';
+	const view = h('div');
+	await config.routes['#/verwaltung/statistik'](view, me, { api });
+	assert.equal(asked.at(-1), '/stats?period_id=2');
+	await view.children[0].attrs.actions[0].attrs.onchange({ target: { value: '3' } });
+	assert.equal(asked.at(-1), '/stats?period_id=3');
+	location.hash = '#/verwaltung/verfuegbarkeit';
+	await config.routes['#/verwaltung/verfuegbarkeit'](h('div'), me, { api });
+	assert.equal(asked.at(-1), '/availability?period_id=3');
+	await config.routes['#/matrix']();
+	assert.equal(location.hash, '#/verwaltung/verfuegbarkeit');
 });

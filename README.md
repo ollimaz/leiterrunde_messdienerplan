@@ -1,19 +1,84 @@
-# Messdienerplan (altar server plan)
+# Leiterrunde: Messdienerplan
 
-Module of the Leiterrunde suite – requires the `leiterrunde` core app.
+**Der Dienstplan für Messdienerinnen und Messdiener:** Die Eingeladenen geben an, wann sie können, und die App teilt fair ein. Auch für mehrere Kirchorte.
 
-Plan altar server duties for church services across multiple locations
-(Kirchorte). Planners create planning periods, add services (optionally as
-weekly/biweekly/monthly recurring series), and invite persons. Invited persons
-mark themselves available or blocked per date while the poll is open. When the
-planner closes the period, a smart assignment distributes duties fairly:
-only "yes" answers are candidates, manual assignments are kept, nobody is
-booked twice on the same date, and scarce services are filled first.
+*English: duty planning for altar servers in Nextcloud, with availability polls and fair assignment. The interface is available in German and English.*
 
-Capabilities:
+[Im Nextcloud App Store](https://apps.nextcloud.com/apps/leiterrunde_messdienerplan) · [Alle Versionen](https://github.com/ollimaz/leiterrunde_messdienerplan/releases) · [Änderungen](CHANGELOG.de.md) · [Fehler melden](https://github.com/ollimaz/leiterrunde_messdienerplan/issues)
 
-- `messdiener.read` – view plan and own duties (default: any Leiterrunde role)
-- `messdiener.manage` – manage locations, periods, services, invites, availability of others, run assignment, statistics (default: leiter, admin)
+![Dienstplan mit allen Einteilungen](.github/screenshots/dienstplan.png)
 
-Self-service availability does not require a Leiterrunde role: any logged-in
-user whose person record is invited to an open period can answer.
+## Was die App kann
+
+- **Dienste planen:** Zeiträume anlegen und Gottesdienste eintragen, einzeln oder als Serie (wöchentlich, alle zwei Wochen, monatlich).
+- **Verfügbarkeit abfragen:** Alle Eingeladenen geben für jeden Termin an, ob sie können. Dafür genügt ein Nextcloud-Konto, das einer Person zugeordnet ist.
+- **Fair einteilen:** Beim Schließen der Abfrage verteilt die App die Dienste. Sie nimmt nur, wer zugesagt hat, teilt niemanden zweimal am selben Tag ein und füllt schwierige Termine zuerst. Was ihr von Hand eingeteilt habt, bleibt.
+- **Meine Dienste:** Jede Person sieht ihre eigenen Termine.
+- **Drucken:** die Übersicht der Verfügbarkeit auf Papier oder als PDF.
+- **Statistik:** Wer hat wie oft gedient?
+
+![Wer kann wann?](.github/screenshots/verfuegbarkeit.png)
+
+![Dienste und Einladungen verwalten](.github/screenshots/verwaltung.png)
+
+## So läuft es ab
+
+1. Unter „Verwaltung“ die Kirchorte und einen Zeitraum anlegen.
+2. Gottesdienste eintragen und die Personen einladen.
+3. Alle beantworten die Abfrage unter „Meine Dienste“.
+4. „Schließen & einteilen“ wählen und den Plan bei Bedarf von Hand anpassen.
+
+## Die Apps der Leiterrunde
+
+| App | Wofür |
+|---|---|
+| [Leiterrunde](https://github.com/ollimaz/leiterrunde) | Personen, Rollen und Rechte, Dokumente. Grundlage für alle anderen Apps |
+| [Veranstaltungen](https://github.com/ollimaz/leiterrunde_veranstaltungen) | Freizeiten und Aktionen mit Anmeldungen, Familien, Nachrichten und Kiosk |
+| [Finanzen](https://github.com/ollimaz/leiterrunde_finanzen) | Auslagen, Zahlungseingänge, Bankkonten |
+| [Schulungen](https://github.com/ollimaz/leiterrunde_schulungen) | Nachweise, Führungszeugnisse, Erinnerungen |
+| [Messdienerplan](https://github.com/ollimaz/leiterrunde_messdienerplan) | Dienstplan mit Abfrage und automatischer Einteilung |
+| [Leiterrunde Anmeldung](https://github.com/ollimaz/leiterrunde-anmeldung) | WordPress-Plugin: Anmeldung auf eurer Website |
+
+## Installation
+
+Ihr braucht Nextcloud 29 bis 36 und zuerst die App [Leiterrunde](https://github.com/ollimaz/leiterrunde).
+
+1. In Nextcloud als Administrator „Apps“ öffnen und nach „Leiterrunde“ suchen.
+2. Zuerst „Leiterrunde“ installieren, dann „Messdienerplan“.
+3. Rechte prüfen: Verwaltungseinstellungen, „Leiterrunde“, „Rollen & Berechtigungen“.
+
+## For developers
+
+This part is in English, like the source code.
+
+### Install from source
+
+```bash
+cd /path/to/nextcloud/apps
+git clone https://github.com/ollimaz/leiterrunde.git
+git clone https://github.com/ollimaz/leiterrunde_messdienerplan.git
+occ app:enable leiterrunde
+occ app:enable leiterrunde_messdienerplan
+```
+
+### Permissions
+
+- `messdiener.read`: see the plan and your own duties (default: every Leiterrunde role)
+- `messdiener.manage`: manage locations, periods, services, invitations and the availability of others, run the assignment, see statistics (default: leaders and administrators)
+
+Answering a poll needs no Leiterrunde role. Any signed-in user whose person record is invited to an open period can answer.
+
+### Localization
+
+Source strings are English, the maintained translation is German. Only `l10n/de.json` is edited by hand, the other files are built with [`l10n-tools`](https://github.com/ollimaz/leiterrunde/tree/main/l10n-tools) from the core app.
+
+### Tests
+
+```bash
+phpunit -c tests/phpunit.xml
+node --test tests/*.mjs
+```
+
+## Lizenz
+
+[AGPL-3.0-or-later](LICENSE)

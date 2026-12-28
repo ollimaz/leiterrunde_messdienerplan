@@ -23,7 +23,7 @@
 
 ![Wer kann wann?](.github/screenshots/verfuegbarkeit.png)
 
-![Dienste und Einladungen verwalten](.github/screenshots/verwaltung.png)
+![Messdiener je Kirchort](.github/screenshots/messdiener.png)
 
 ## So läuft es ab
 

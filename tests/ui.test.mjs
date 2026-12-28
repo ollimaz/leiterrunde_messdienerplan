@@ -67,6 +67,7 @@ function setup() {
 	const api = async path => {
 		if (path === '/locations') return [{ id: 4, name: 'Church A', active: true }, { id: 5, name: 'Church B', active: true }];
 		if (path.startsWith('/availability?')) return { period: { id: 2, status: 'open' }, persons, services: [service], cells: { 1: { 1: 'yes', 2: 'no' } } };
+		if (path === '/periods/2/links') return [];
 		if (path === '/servers/options') return [...persons.slice(0, 1), { id: -9, first_name: 'D', last_name: 'Four', location_ids: [4], server: true }];
 		if (path === '/periods/2') return { id: 2, title: 'November', status: 'open' };
 		if (path === '/periods/2/invites') return persons.map(p => ({ id: p.id + 10, person_id: p.id, person_name: p.last_name }));
@@ -352,4 +353,39 @@ test('import reads the list, leaves leaders out and asks for location and date',
 		{ first_name: 'Mia', last_name: 'Probe', birthdate: null, email: null, ...empty, stamps: [] },
 	] }]);
 	assert.equal(location.hash, '#/messdiener');
+});
+
+test('links are only sent with a deadline, to children with an email address, ten at a time', async () => {
+	const { config, h, toasts, api: base } = setup();
+	const calls = [];
+	const period = { id: 2, title: 'November', status: 'open', answer_until: null };
+	const kids = Array.from({ length: 13 }, (_, i) => ({ id: -1 - i, first_name: 'Kid' + i, last_name: 'X', location_ids: [4], server: true }));
+	const api = async (path, opts) => {
+		if (opts) {
+			calls.push([path, JSON.parse(JSON.stringify(opts.json || null))]);
+			if (path === '/periods/2') return Object.assign({ ...period }, opts.json);
+			return { sent: opts.json.invite_ids, failed: [] };
+		}
+		if (path === '/periods/2') return { ...period };
+		if (path === '/servers/options') return kids;
+		if (path === '/periods/2/invites') return kids.map(k => ({ id: 100 - k.id, person_id: k.id, person_name: k.first_name }));
+		if (path === '/periods/2/links') return kids.map((k, i) => ({ invite_id: 100 - k.id, person_id: k.id, status: i === 1 ? 'blocked' : 'none', sent_at: null, has_email: i !== 0 }));
+		return base(path);
+	};
+	const view = h('div');
+	const find = (node, ok, out = []) => { if (node && node.tag) { if (ok(node)) out.push(node); node.children.forEach(c => find(c, ok, out)); } return out; };
+	await config.routes['#/verwaltung'](view, me, { api, coreApi: async () => [] });
+	await new Promise(r => setTimeout(r, 10));
+	const button = () => find(view, n => n.tag === 'button' && /Send links/.test(n.children[0]))[0];
+	assert.match(button().children[0], /\(11\)|\{n\}/);
+	assert.equal(button().attrs.disabled, true);
+	const until = find(view, n => n.tag === 'input' && n.attrs.type === 'date')[0];
+	until.value = '2999-01-01';
+	await until.attrs.onchange();
+	assert.equal(button().attrs.disabled, false);
+	await button().attrs.onclick();
+	assert.deepEqual(calls.map(c => c[0]), ['/periods/2', '/periods/2/links/send', '/periods/2/links/send']);
+	assert.deepEqual(calls.slice(1).map(c => c[1].invite_ids.length), [10, 1]);
+	assert.ok(!calls.some(c => c[1].invite_ids?.includes(101) || c[1].invite_ids?.includes(102)), 'neither without address nor blocked');
+	assert.equal(toasts.at(-1)[1], false);
 });

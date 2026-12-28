@@ -130,7 +130,7 @@ const WIDE = 'grid-column:1/-1;white-space:normal';
  * reason; "Allow exceptions" makes them selectable, except where fixed is set.
  * rows: [{ person, on, reasons: [], fixed, info }], toggle(row) does the change.
  */
-function choiceList({ headers, rows, places, toggle, empty }) {
+function choiceList({ headers, rows, places, toggle, empty, menu = () => null }) {
 	const exceptions = h('input', { type: 'checkbox' });
 	const rank = (r) => r.on ? 0 : r.reasons.length ? 2 : 1;
 	const byName = (r) => r.person.last_name + ', ' + r.person.first_name;
@@ -144,7 +144,7 @@ function choiceList({ headers, rows, places, toggle, empty }) {
 			return h('tr', { style: off ? 'color:var(--color-text-maxcontrast)' : null },
 				h('td', {}, h('label', { style: 'display:flex;align-items:center;gap:12px;margin:0;padding:0;font-size:inherit;color:inherit' }, box, h('strong', {}, byName(r)))),
 				h('td', { style: WIDE }, places(r.person) || '–'),
-				h('td', { style: WIDE }, r.info, ...r.reasons.map(x => h('span', { class: 'lr-badge missing', style: 'margin-right:6px' }, x))));
+				h('td', { style: WIDE }, r.info, ...r.reasons.map(x => h('span', { class: 'lr-badge missing', style: 'margin-right:6px' }, x))), menu(r, show));
 		},
 	});
 	const show = () => lv.setRows([...rows].sort((a, b) => rank(a) - rank(b) || byName(a).localeCompare(byName(b), lrLocale())));
@@ -357,7 +357,7 @@ async function viewMein(v, ME, { api }) {
 /* ---- Administration: periods, services (with recurrence), invites ---- */
 async function viewVerwaltung(v, ME, { api, coreApi }) {
 	await managePage(v, ME, api, '#/verwaltung', async (body, current, reload) => {
-		const [period, services, invites, people, everyone, locs, matrix] = await Promise.all([
+		const [period, services, invites, people, everyone, locs, matrix, links] = await Promise.all([
 			api('/periods/' + current),
 			api('/services?period_id=' + current),
 			api('/periods/' + current + '/invites'),
@@ -365,10 +365,14 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			api('/servers/options'),
 			api('/locations'),
 			api('/availability?period_id=' + current).catch(() => null),
+			api('/periods/' + current + '/links'),
 		]);
 		const locName = (id) => locs.find(l => l.id === id)?.name;
 		const invitedIds = new Set(invites.map(i => i.person_id));
-		const answeredOf = (pid) => services.filter(s => (matrix?.cells?.[s.id] || {})[pid]).length;
+		/* children only answer the services of their own churches */
+		const placesOf = new Map([...(matrix?.persons || []), ...everyone].map(p => [p.id, p.location_ids || []]));
+		const servicesOf = (pid) => { const places = pid < 0 ? placesOf.get(pid) || [] : []; return places.length ? services.filter(s => places.includes(s.location_id)) : services; };
+		const answeredOf = (pid) => servicesOf(pid).filter(s => (matrix?.cells?.[s.id] || {})[pid]).length;
 
 		const delPeriod = async () => {
 			if (!confirm(_t('Delete period "{title}" incl. services and answers?', { title: period.title }))) return;
@@ -396,6 +400,68 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			} catch (e) { toast(e.message); }
 		};
 
+		/* personal links: children without an account answer with them until the deadline */
+		const setLinks = (list) => { links.splice(0, links.length, ...list); renderLinks(); };
+		const linkOf = (pid) => invitedIds.has(pid) ? links.find(l => l.person_id === pid) : null;
+		const linkInfo = (pid) => {
+			const l = linkOf(pid);
+			const text = !l ? null : l.status === 'blocked' ? _t('Link blocked') : l.sent_at ? _t('Link sent on {date}', { date: new Date(l.sent_at * 1000).toLocaleDateString(lrLocale(), { day: '2-digit', month: '2-digit' }) })
+				: l.has_email ? null : _t('No email address');
+			return text ? ' · ' + text : null;
+		};
+		const linkPath = (l) => '/periods/' + period.id + '/invites/' + l.invite_id + '/link';
+		const linkReady = () => period.status === 'open' && period.answer_until && period.answer_until >= today();
+		const sendLinks = async (list) => {
+			if (!linkReady()) { toast(_t('Choose the deadline for the answers first.')); return; }
+			if (!list.length || !confirm(_t('Send the personal link by email now? Emails: {n}', { n: list.length }))) return;
+			let sent = 0;
+			try {
+				for (let i = 0; i < list.length; i += 10) sent += (await api('/periods/' + period.id + '/links/send', { method: 'POST', json: { invite_ids: list.slice(i, i + 10).map(l => l.invite_id) } })).sent.length;
+				toast(_t('{n} emails sent', { n: sent }) + (sent < list.length ? ' — ' + _t('{n} could not be sent', { n: list.length - sent }) : ''), sent < list.length);
+			} catch (e) { toast(e.message); }
+			reload();
+		};
+		const copyLink = async (l, renew) => {
+			if (!linkReady()) { toast(_t('Choose the deadline for the answers first.')); return; }
+			if (renew && !confirm(_t('Create a new link? The old one stops working.'))) return;
+			try {
+				const { url } = await api(linkPath(l), { method: 'POST', json: { renew } });
+				Object.assign(l, { status: 'active' }, renew ? { sent_at: null } : {});
+				try { await navigator.clipboard.writeText(url); toast(_t('Link copied'), false); }
+				catch { window.prompt(_t('Copy the link'), url); } // the clipboard needs HTTPS and permission
+			} catch (e) { toast(e.message); }
+		};
+		const linkMenu = (r, show) => {
+			const l = linkOf(r.person.id);
+			if (!l) return h('td', {});
+			const then = (fn) => async () => { await fn(); Object.assign(r, rowOf(r.person)); show(); renderLinks(); };
+			return h('td', { style: 'text-align:right' }, menuButton(_t('Link'), [
+				l.status === 'blocked' ? null : { label: _t('Copy link'), onclick: then(() => copyLink(l, false)) },
+				l.has_email && l.status !== 'blocked' ? { label: _t('Send by email'), onclick: () => sendLinks([l]) } : null,
+				l.status === 'none' ? null : { label: _t('New link'), onclick: then(() => copyLink(l, true)) },
+				l.status === 'blocked' ? null : { label: _t('Block link'), danger: true, onclick: then(async () => {
+					try { await api(linkPath(l), { method: 'DELETE' }); Object.assign(l, { status: 'blocked', sent_at: null }); } catch (e) { toast(e.message); }
+				}) },
+			].filter(Boolean)));
+		};
+		const linkBox = h('div', {});
+		const renderLinks = () => {
+			const usable = links.filter(l => invitedIds.has(l.person_id) && l.has_email && l.status !== 'blocked');
+			const fresh = usable.filter(l => !l.sent_at), silent = usable.filter(l => l.sent_at && !answeredOf(l.person_id));
+			const without = links.filter(l => invitedIds.has(l.person_id) && !l.has_email && l.status !== 'blocked').length;
+			const until = h('input', { type: 'date', min: today(), value: period.answer_until || '', onchange: async () => {
+				try { period.answer_until = (await api('/periods/' + period.id, { method: 'PUT', json: { answer_until: until.value } })).answer_until; toast(_t('Saved'), false); renderLinks(); }
+				catch (e) { toast(e.message); }
+			} });
+			put(linkBox, links.length && period.status === 'open' ? h('div', {},
+				h('h2', { class: 'lr-section' }, _t('Answers by personal link')),
+				h('p', { class: 'lr-muted', style: 'margin-bottom:14px' }, _t('Children without an account get their own link by email and answer with Yes or No, without a password.')),
+				h('div', { class: 'lr-form lr-formgrid' }, field(_t('Answers possible until'), until, 4), formActions(
+					h('button', { class: 'lr-btn', disabled: !fresh.length || !linkReady(), onclick: () => sendLinks(fresh) }, _t('Send links by email ({n})', { n: fresh.length })),
+					silent.length ? h('button', { class: 'lr-btn secondary', disabled: !linkReady(), onclick: () => sendLinks(silent) }, _t('Remind those without an answer ({n})', { n: silent.length })) : null)),
+				without ? h('p', { class: 'lr-muted lr-small' }, _t('Without an email address: {n}. Copy their link in the list below, or enter their answers under “Availability”.', { n: without })) : null) : null);
+		};
+
 		/* invites: everybody is listed; who does not fit the churches of this
 		   period or has no time stays visible with the reason */
 		const wanted = new Set(selectedLocation ? [+selectedLocation] : services.map(s => s.location_id));
@@ -409,7 +475,8 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 				no ? _t('No time') : null,
 			].filter(Boolean),
 			info: on ? h('span', { style: 'margin-right:6px' }, h('span', { class: 'lr-badge ok' }, _t('Invited')), ' ',
-				services.length ? _t('Answered {done}/{total}', { done: answeredOf(person.id), total: services.length }) : null) : null };
+				servicesOf(person.id).length ? _t('Answered {done}/{total}', { done: answeredOf(person.id), total: servicesOf(person.id).length }) : null,
+				linkInfo(person.id)) : null };
 		};
 		const removeInvite = async (inv) => {
 			if (!confirm(_t('Remove {name} from this period?', { name: inv.person_name }))) return;
@@ -419,18 +486,20 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 		};
 		const addInvite = async (id) => {
 			invites.push(await api('/periods/' + period.id + '/invites', { method: 'POST', json: { person_id: id } }));
+			if (id < 0) setLinks(await api('/periods/' + period.id + '/links'));
 			invitedIds.add(id);
 		};
 		const known = new Set(everyone.map(p => p.id));
 		const invitedOthers = (matrix?.persons || []).filter(p => !known.has(p.id));
 		const inviteList = choiceList({ rows: [...everyone, ...invitedOthers].map(rowOf), places: placeNames(locs), empty: _t('No altar servers yet.'),
-			headers: [_t('Person'), _t('Location'), _t('Status')],
+			headers: [_t('Person'), _t('Location'), _t('Status'), ''], menu: linkMenu,
 			toggle: async (r) => {
 				try {
 					if (r.on) await removeInvite(invites.find(i => i.person_id === r.person.id));
 					else await addInvite(r.person.id);
 					Object.assign(r, rowOf(r.person)); // no reload, so that search and scrolling stay
 					renderFigures();
+					renderLinks();
 				} catch (e) { toast(e.message); }
 			} });
 		/* people without a Kirchort are not altar servers, but can help out */
@@ -453,7 +522,7 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 		};
 		const figuresEl = h('div', {});
 		const renderFigures = () => {
-			const fullyAnswered = services.length ? invites.filter(i => answeredOf(i.person_id) === services.length).length : 0;
+			const fullyAnswered = services.length ? invites.filter(i => answeredOf(i.person_id) === servicesOf(i.person_id).length).length : 0;
 			put(figuresEl, lrFigures([
 				{ label: _t('Services'), value: services.length },
 				{ label: _t('Invited'), value: invites.length },
@@ -461,6 +530,7 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			]));
 		};
 		renderFigures();
+		renderLinks();
 
 		put(body,
 			h('div', { class: 'lr-periodhead', style: 'margin:0 0 16px' },
@@ -480,6 +550,7 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 				lv.setRows(services);
 				return lv.el;
 			})(),
+			linkBox,
 			h('h2', { class: 'lr-section' }, _t('Invited people'), ' ',
 				h('button', { class: 'lr-btn secondary lr-btn-sm', title: _t('All active altar servers, and people with a default Kirchort on their person record'), onclick: inviteAll },
 					selectedLocation ? _t('Invite all messdiener of {name}', { name: locName(+selectedLocation) }) : _t('Invite all messdiener'))),

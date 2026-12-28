@@ -10,6 +10,12 @@ declare(strict_types=1);
 return [
 	'routes' => [
 		['name' => 'page#index', 'url' => '/', 'verb' => 'GET'],
+		['name' => 'answer#show', 'url' => '/antwort/{token}', 'verb' => 'GET'],
+		['name' => 'answer#save', 'url' => '/antwort/{token}', 'verb' => 'POST'],
+		['name' => 'Api\\Links#index', 'url' => '/api/periods/{id}/links', 'verb' => 'GET'],
+		['name' => 'Api\\Links#send', 'url' => '/api/periods/{id}/links/send', 'verb' => 'POST'],
+		['name' => 'Api\\Links#create', 'url' => '/api/periods/{id}/invites/{invite_id}/link', 'verb' => 'POST'],
+		['name' => 'Api\\Links#block', 'url' => '/api/periods/{id}/invites/{invite_id}/link', 'verb' => 'DELETE'],
 		['name' => 'Api\\Locations#index', 'url' => '/api/locations', 'verb' => 'GET'],
 		['name' => 'Api\\Locations#create', 'url' => '/api/locations', 'verb' => 'POST'],
 		['name' => 'Api\\Locations#update', 'url' => '/api/locations/{id}', 'verb' => 'PUT'],

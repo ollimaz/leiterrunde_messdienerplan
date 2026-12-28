@@ -24,6 +24,8 @@ use OCA\Leiterrunde\Db\BaseEntity;
  * @method void setCreatedBy(?string $v)
  * @method int getCreatedAt()
  * @method void setCreatedAt(int $v)
+ * @method ?string getAnswerUntil()
+ * @method void setAnswerUntil(?string $v)
  */
 class Period extends BaseEntity {
 	public const STATUS_OPEN = 'open';
@@ -35,6 +37,8 @@ class Period extends BaseEntity {
 	protected ?string $closedBy = null;
 	protected ?string $createdBy = null;
 	protected int $createdAt = 0;
+	/** Last day (YYYY-MM-DD) on which the personal links accept answers */
+	protected ?string $answerUntil = null;
 
 	public function __construct() {
 		foreach (['closedAt', 'createdAt'] as $p) {

@@ -91,8 +91,8 @@ class PeriodsController extends ApiController {
 	}
 
 	#[NoAdminRequired]
-	public function update(int $id, ?string $title = null): JSONResponse {
-		return $this->wrap(function () use ($id, $title) {
+	public function update(int $id, ?string $title = null, ?string $answer_until = null): JSONResponse {
+		return $this->wrap(function () use ($id, $title, $answer_until) {
 			$this->perm->require('messdiener.manage');
 			$p = $this->mapper->find($id);
 			$before = $p->jsonSerialize();
@@ -101,6 +101,13 @@ class PeriodsController extends ApiController {
 					throw new ApiException('Titel ist erforderlich', 422);
 				}
 				$p->setTitle(trim($title));
+			}
+			if ($answer_until !== null) { // empty removes the deadline
+				$d = \DateTimeImmutable::createFromFormat('!Y-m-d', $answer_until);
+				if ($answer_until !== '' && ($d === false || $d->format('Y-m-d') !== $answer_until)) {
+					throw new ApiException('Invalid date', 422);
+				}
+				$p->setAnswerUntil($answer_until === '' ? null : $answer_until);
 			}
 			$this->mapper->update($p);
 			$this->audit->diff('md_period', $id, $before, $p->jsonSerialize());

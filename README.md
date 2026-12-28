@@ -27,10 +27,10 @@
 
 ## So läuft es ab
 
-1. Unter „Verwaltung“ die Kirchorte und einen Zeitraum anlegen.
-2. Gottesdienste eintragen und die Personen einladen.
-3. Alle beantworten die Abfrage unter „Meine Dienste“.
-4. „Schließen & einteilen“ wählen und den Plan bei Bedarf von Hand anpassen.
+1. Unter „Kirchorte“ eure Kirchen und im Dienstplan unter „Mehr“ einen Zeitraum anlegen.
+2. Im Dienstplan die Dienste eintragen und die Messdiener einladen.
+3. Alle beantworten die Abfrage unter „Meine Dienste“, Kinder ohne Konto über ihren persönlichen Link.
+4. „Abfrage schließen und einteilen“ wählen und den Plan bei Bedarf von Hand anpassen.
 
 ## Die Apps der Leiterrunde
 

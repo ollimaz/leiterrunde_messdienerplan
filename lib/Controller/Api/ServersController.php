@@ -20,6 +20,7 @@ use OCA\LeiterrundeMessdienerplan\Db\InviteMapper;
 use OCA\LeiterrundeMessdienerplan\Db\LocationMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Server;
 use OCA\LeiterrundeMessdienerplan\Db\ServerMapper;
+use OCA\LeiterrundeMessdienerplan\Db\StampMapper;
 use OCA\LeiterrundeMessdienerplan\Service\ParticipantService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -50,6 +51,7 @@ class ServersController extends ApiController {
 		private InviteMapper $inviteMapper,
 		private AvailabilityMapper $availMapper,
 		private AssignmentMapper $assignMapper,
+		private StampMapper $stampMapper,
 		private ParticipantService $participants,
 		private AuditService $audit,
 	) {
@@ -138,7 +140,7 @@ class ServersController extends ApiController {
 		});
 	}
 
-	/** Removes the child with all invites, answers and duties. */
+	/** Removes the child with all invites, answers, duties and stamps. */
 	#[NoAdminRequired]
 	public function destroy(int $id): JSONResponse {
 		return $this->wrap(function () use ($id) {
@@ -148,6 +150,7 @@ class ServersController extends ApiController {
 			$this->assignMapper->deleteForPerson($pid);
 			$this->availMapper->deleteForPerson($pid);
 			$this->inviteMapper->deleteForPerson($pid);
+			$this->stampMapper->deleteForServer($id);
 			$this->mapper->delete($s);
 			$this->audit->diff('md_server', $id, null, ['_action' => 'deleted']);
 			return ['ok' => true];

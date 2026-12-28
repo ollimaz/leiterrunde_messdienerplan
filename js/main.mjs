@@ -716,12 +716,14 @@ async function viewMessdiener(v, ME, { api }) {
 		h('td', {}, s.phone ? h('div', {}, h('a', { href: 'tel:' + s.phone.replace(/[^+\d]/g, '') }, s.phone)) : null,
 			s.email ? h('div', {}, h('a', { href: 'mailto:' + s.email }, s.email)) : null,
 			s.phone || s.email ? null : '–'),
-		h('td', { class: 'lr-actions' }, s.active ? null : badge('inaktiv'), menuButton(_t('Actions'), [
+		h('td', { class: 'lr-actions' }, s.active ? null : badge('inaktiv'),
+			h('button', { class: 'lr-btn secondary', onclick: () => { location.hash = '#/messdiener/ausweis/' + s.id; } }, _t('Card')), menuButton(_t('Actions'), [
 			{ label: _t('Edit'), onclick: () => { location.hash = editRoute(s); } },
 			{ label: s.active ? _t('Deactivate') : _t('Activate'), onclick: () => setActive(s) },
 			{ label: _t('Delete'), danger: true, onclick: () => del(s) },
 		])));
 	const tabs = h('div', { class: 'lr-tabs' }), list = h('div', {});
+	let shown = [];
 	const render = () => {
 		const q = serverQuery.trim().toLowerCase();
 		const found = servers.filter(s => (!serverStatus || s.active === (serverStatus === 'active'))
@@ -736,7 +738,7 @@ async function viewMessdiener(v, ME, { api }) {
 		const tab = (id, label) => h('button', { type: 'button', class: selectedLocation === id ? 'active' : '', 'aria-current': selectedLocation === id ? 'page' : 'false', onclick: () => pick(id) },
 			label + ' (' + at(id).length + ')');
 		put(tabs, tab('', _t('All')), ...locs.filter(l => l.active || at(l.id).length).map(l => tab(String(l.id), l.name)));
-		const shown = at(selectedLocation);
+		shown = at(selectedLocation);
 		put(list, shown.length ? h('table', { class: 'lr-table' },
 			h('thead', {}, h('tr', {}, h('th', {}, _t('Name')), h('th', {}, _t('Date of birth')), h('th', {}, _t('Location')), h('th', {}, _t('Parents')), h('th', {}, _t('Contact')), h('th', {}))),
 			h('tbody', {}, ...shown.map(row)))
@@ -747,7 +749,13 @@ async function viewMessdiener(v, ME, { api }) {
 		...[['active', _t('Active')], ['inactive', _t('Inactive')], ['', _t('All')]].map(([val, label]) => h('option', { value: val, selected: val === serverStatus }, label)));
 	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Altar servers'),
 		lede: _t('Children without a Nextcloud account. Leaders who also serve stay in the people list.'),
-		actions: [h('button', { class: 'lr-btn', onclick: () => { location.hash = '#/messdiener/neu'; } }, _t('New altar server'))] }),
+		actions: [
+			h('button', { class: 'lr-btn secondary', onclick: () => { location.hash = '#/messdiener/kurse'; } }, _t('Courses')),
+			h('button', { class: 'lr-btn secondary', onclick: async () => {
+				if (!shown.length) { toast(_t('No altar servers found.')); return; }
+				printCards(shown, locs, () => api('/courses'));
+			} }, _t('Print cards')),
+			h('button', { class: 'lr-btn', onclick: () => { location.hash = '#/messdiener/neu'; } }, _t('New altar server'))] }),
 		tabs, h('div', { class: 'lr-search' }, search, status), list);
 	render();
 }
@@ -796,6 +804,212 @@ async function viewMessdienerNeu(v, ME, { api }) {
 async function viewMessdienerBearbeiten(v, ME, { api }) {
 	if (!ME.caps['messdiener.children']) { location.hash = '#/plan'; return; }
 	await serverForm(v, ME, api, await api('/servers/' + location.hash.split('/')[3]));
+}
+
+/* ---- Courses and the card with their stamps ---- */
+const STAMP_COLORS = { red: '#b3261e', blue: '#1f5fa8', green: '#2e7d32', purple: '#6a3fa0', orange: '#b85c00' };
+/* symbols in a 24 × 24 box, see Course::SYMBOLS */
+const STAMP_SYMBOLS = {
+	star: 'M12 2l3 6.6 7 .8-5.2 4.8 1.4 7L12 17.7 5.8 21.2l1.4-7L2 9.4l7-.8z',
+	cross: 'M10 2h4v6h6v4h-6v10h-4V12H4V8h6z',
+	candle: 'M12 1c2 2.5 3 4 3 5.5a3 3 0 0 1-6 0C9 5 10 3.5 12 1zM9 11h6v11H9z',
+	bell: 'M12 2a2 2 0 0 1 2 2c3 1 4 3.5 4 6.5V16l2 2v1H4v-1l2-2v-5.5C6 7.5 7 5 10 4a2 2 0 0 1 2-2zM10 20h4a2 2 0 0 1-4 0z',
+	book: 'M2 5c3.5-1 7-.5 9 1.5V20c-2-2-5.5-2.5-9-1.5zM22 5c-3.5-1-7-.5-9 1.5V20c2-2 5.5-2.5 9-1.5z',
+	heart: 'M12 21C5 15 2 12 2 8a5 5 0 0 1 10-1.5A5 5 0 0 1 22 8c0 4-3 7-10 13z',
+};
+const symbolLabels = () => ({ star: _t('Star'), cross: _t('Cross'), candle: _t('Candle'), bell: _t('Bell'), book: _t('Book'), heart: _t('Heart') });
+const colorLabels = () => ({ red: _t('Red'), blue: _t('Blue'), green: _t('Green'), purple: _t('Purple'), orange: _t('Orange') });
+/* Sizes in mm: one card is as big as a bank card (85.6 × 54). Front and back lie next to each other, to be folded in the middle. */
+const CARD_CSS = '.md-card{display:flex;width:171.2mm;height:54mm;box-sizing:border-box;border:.2mm dashed #999;background:#fff;color:#181818;font:3.4mm/1.3 "Segoe UI",Roboto,Helvetica,Arial,sans-serif;print-color-adjust:exact;-webkit-print-color-adjust:exact;break-inside:avoid;overflow:hidden}'
+	+ '.md-card>div{width:50%;box-sizing:border-box;overflow:hidden}'
+	+ '.md-front{display:flex;flex-direction:column;border-right:.2mm dashed #bbb}'
+	+ '.md-head{display:flex;align-items:center;gap:2.5mm;background:#b3261e;color:#fff;padding:3mm 5mm;font-size:4.6mm;font-weight:700}'
+	+ '.md-head svg{width:6mm;height:6mm;fill:#fff;flex:none}'
+	+ '.md-body{flex:1;display:flex;flex-direction:column;justify-content:center;padding:2mm 5mm 3mm}'
+	+ '.md-name{font-size:6.4mm;line-height:1.15;font-weight:700;overflow-wrap:anywhere}.md-name.long{font-size:4.8mm}'
+	+ '.md-place{margin-top:2mm;color:#444}'
+	+ '.md-back{display:flex;flex-direction:column;padding:2.5mm 3mm}'
+	+ '.md-title{font-weight:700;margin-bottom:1mm}'
+	+ '.md-stamps{flex:1;min-height:0;display:grid;gap:1mm;grid-auto-rows:1fr}'
+	+ '.md-stamp{display:flex;flex-direction:column;align-items:center;min-height:0;text-align:center;font-size:2.2mm;line-height:1.1}'
+	+ '.md-stamp svg{flex:1;min-height:0;max-width:100%}'
+	+ '.md-stamp span{height:2.2em;overflow:hidden;overflow-wrap:anywhere}.md-stamp.open span{color:#777}'
+	+ '@media screen and (max-width:800px){.md-card{flex-direction:column;width:85.6mm;max-width:100%;height:auto}.md-card>div{width:100%;height:54mm}}';
+
+function docEl(d, tag, cls, ...children) {
+	const el = d.createElement(tag);
+	if (cls) el.className = cls;
+	el.append(...children);
+	return el;
+}
+function svgEl(d, tag, attrs, ...children) {
+	const el = d.createElementNS('http://www.w3.org/2000/svg', tag);
+	for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+	el.append(...children);
+	return el;
+}
+const cardDate = (date) => new Date(date + 'T00:00:00').toLocaleDateString(lrLocale(), { month: '2-digit', year: 'numeric' });
+
+/** The stamp of a course; without a date an empty circle, for the next course. */
+function stampSvg(d, course, date) {
+	const color = date ? STAMP_COLORS[course.color] : '#aaa';
+	const ring = (radius, width, more = {}) => svgEl(d, 'circle', { cx: 50, cy: 50, r: radius, fill: 'none', stroke: color, 'stroke-width': width, ...more });
+	const root = svgEl(d, 'svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' });
+	if (!date) { root.append(ring(44, 2, { 'stroke-dasharray': '5 4' })); return root; }
+	const text = svgEl(d, 'text', { x: 50, y: 75, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: color }, cardDate(date));
+	root.append(svgEl(d, 'g', { transform: 'rotate(' + ((course.id * 7) % 25 - 12) + ' 50 50)' },
+		ring(45, 4), ring(39, 1.5),
+		svgEl(d, 'path', { d: STAMP_SYMBOLS[course.symbol], fill: color, transform: 'translate(31 19) scale(1.6)' }), text));
+	return root;
+}
+
+/** Card of one child: only name and Kirchort, because a card can get lost. */
+function cardEl(d, server, locs, { courses, stamps }) {
+	const mine = new Map(stamps.filter(x => x.server_id === server.id).map(x => [x.course_id, x.date]));
+	const onCard = courses.filter(c => mine.has(c.id) || c.active);
+	const name = server.first_name + ' ' + server.last_name;
+	const grid = docEl(d, 'div', 'md-stamps', ...onCard.map(c =>
+		docEl(d, 'div', 'md-stamp' + (mine.has(c.id) ? '' : ' open'), stampSvg(d, c, mine.get(c.id)), docEl(d, 'span', '', c.name))));
+	grid.style.gridTemplateColumns = 'repeat(' + Math.max(4, Math.ceil(Math.sqrt(onCard.length * 2))) + ',minmax(0,1fr))';
+	return docEl(d, 'div', 'md-card',
+		docEl(d, 'div', 'md-front',
+			docEl(d, 'div', 'md-head', svgEl(d, 'svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svgEl(d, 'path', { d: STAMP_SYMBOLS.cross })), _t('Altar server card')),
+			docEl(d, 'div', 'md-body', docEl(d, 'div', 'md-name' + (name.length > 26 ? ' long' : ''), name), docEl(d, 'div', 'md-place', placeNames(locs)(server)))),
+		docEl(d, 'div', 'md-back', docEl(d, 'div', 'md-title', _t('My courses')), grid));
+}
+
+/** Prints the cards, five on an A4 page. load is only called once the window is open, or browsers block it. */
+async function printCards(servers, locs, load) {
+	const w = window.open('', '_blank');
+	if (!w) { toast(_t('Popup blocked – please allow popups')); return; }
+	try {
+		const data = await load();
+		const d = w.document;
+		d.title = _t('Altar server cards');
+		d.head.append(docEl(d, 'style', '', '@page{size:A4 portrait;margin:10mm}body{margin:0}.md-page{break-after:page}.md-page:last-child{break-after:auto}' + CARD_CSS));
+		for (let i = 0; i < servers.length; i += 5) {
+			d.body.append(docEl(d, 'div', 'md-page', ...servers.slice(i, i + 5).map(s => cardEl(d, s, locs, data))));
+		}
+		setTimeout(() => { w.focus(); w.print(); }, 60);
+	} catch (e) { w.close(); toast(e.message); }
+}
+
+const today = () => { const n = new Date(); return [n.getFullYear(), n.getMonth() + 1, n.getDate()].map(x => String(x).padStart(2, '0')).join('-'); };
+const backLink = (hash, label) => h('div', { style: 'margin-bottom:12px' }, h('a', { href: hash }, '← ' + label));
+
+async function viewAusweis(v, ME, { api }) {
+	if (!ME.caps['messdiener.children']) { location.hash = '#/plan'; return; }
+	const [server, data, locs] = await Promise.all([api('/servers/' + location.hash.split('/')[3]), api('/courses'), api('/locations')]);
+	const preview = h('div', { class: 'lr-tablewrap', style: 'overflow-x:auto;border:0;border-radius:0;margin-bottom:8px' });
+	const draw = () => put(preview, cardEl(document, server, locs, data));
+	const dateOf = (c) => data.stamps.find(x => x.server_id === server.id && x.course_id === c.id)?.date;
+	const save = async (c, date) => {
+		await api('/courses/' + c.id + '/stamp', { method: 'PUT', json: { server_id: server.id, date } });
+		data.stamps = data.stamps.filter(x => x.server_id !== server.id || x.course_id !== c.id);
+		if (date) data.stamps.push({ server_id: server.id, course_id: c.id, date });
+		draw();
+	};
+	const row = (c) => {
+		const box = h('input', { type: 'checkbox', checked: !!dateOf(c) });
+		const date = h('input', { type: 'date', value: dateOf(c) || today(), max: today(), 'aria-label': _t('Date') + ': ' + c.name });
+		const change = async () => {
+			try { await save(c, box.checked ? date.value || today() : null); }
+			catch (e) { toast(e.message); box.checked = !!dateOf(c); date.value = dateOf(c) || today(); }
+		};
+		box.addEventListener('change', change);
+		date.addEventListener('change', () => { if (box.checked) change(); });
+		return h('tr', {}, h('td', {}, checkField(c.name, box)), h('td', {}, date));
+	};
+	const list = data.courses.filter(c => c.active || dateOf(c));
+	put(v, lrPageHeader({ kicker: _t('Altar server card'), title: server.first_name + ' ' + server.last_name,
+		actions: [h('button', { class: 'lr-btn', onclick: () => printCards([server], locs, async () => data) }, _t('Print / PDF'))] }),
+		backLink('#/messdiener', _t('Back to the list')),
+		h('style', {}, CARD_CSS), preview,
+		h('p', { class: 'lr-muted lr-small' }, _t('Cut out, fold in the middle and laminate. Print at 100 % for the size of a bank card.')),
+		h('h2', { class: 'lr-section' }, _t('Courses')),
+		list.length ? h('table', { class: 'lr-table' },
+			h('thead', {}, h('tr', {}, h('th', {}, _t('Course')), h('th', {}, _t('Date')))), h('tbody', {}, ...list.map(row)))
+			: h('p', {}, _t('No courses yet.'), ' ', h('a', { href: '#/messdiener/kurse' }, _t('New course'))));
+	draw();
+}
+
+/** Fields of a course with a preview of its stamp. */
+function courseFields(c) {
+	const name = h('input', { value: c.name || '', maxlength: 60 });
+	const select = (labels, value) => h('select', {}, ...Object.entries(labels).map(([k, label]) => h('option', { value: k, selected: k === value }, label)));
+	const symbol = select(symbolLabels(), c.symbol), color = select(colorLabels(), c.color);
+	const preview = h('div', { style: 'width:84px;height:84px' });
+	const values = () => ({ name: name.value.trim(), symbol: symbol.value || 'star', color: color.value || 'red' });
+	const draw = () => put(preview, stampSvg(document, { id: 2, ...values() }, today()));
+	for (const el of [symbol, color]) el.addEventListener('change', draw);
+	draw();
+	return { values, els: [field(_t('Name'), name, 5), field(_t('Symbol'), symbol, 2), field(_t('Color'), color, 2), field(_t('Stamp'), preview, 3)] };
+}
+
+async function viewKurse(v, ME, { api }) {
+	if (!ME.caps['messdiener.children']) { location.hash = '#/plan'; return; }
+	const { courses, stamps } = await api('/courses');
+	const fields = courseFields({});
+	const create = async () => {
+		if (!fields.values().name) { toast(_t('Name ist erforderlich')); return; }
+		try { const c = await api('/courses', { method: 'POST', json: fields.values() }); location.hash = '#/messdiener/kurs/' + c.id; }
+		catch (e) { toast(e.message); }
+	};
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Courses'), lede: _t('Whoever has taken a course gets its stamp on the card.') }),
+		backLink('#/messdiener', _t('Back to the list')),
+		courses.length ? h('table', { class: 'lr-table' },
+			h('thead', {}, h('tr', {}, h('th', {}, _t('Course')), h('th', { class: 'num' }, _t('Participants')), h('th', {}, _t('Status')))),
+			h('tbody', {}, ...courses.map(c => h('tr', {},
+				leadCell(c.name, null, '#/messdiener/kurs/' + c.id),
+				h('td', { class: 'num' }, stamps.filter(x => x.course_id === c.id).length),
+				h('td', {}, badge(c.active ? 'aktiv' : 'inaktiv')))))) : emptyState(_t('No courses yet.')),
+		h('h2', { class: 'lr-section' }, _t('New course')),
+		h('div', { class: 'lr-form lr-formgrid' }, ...fields.els, formActions(h('button', { class: 'lr-btn', onclick: create }, _t('Create')))));
+}
+
+async function viewKurs(v, ME, { api }) {
+	if (!ME.caps['messdiener.children']) { location.hash = '#/plan'; return; }
+	const id = +location.hash.split('/')[3];
+	const [{ courses, stamps }, servers, locs] = await Promise.all([api('/courses'), api('/servers'), api('/locations')]);
+	const c = courses.find(x => x.id === id);
+	if (!c) { location.hash = '#/messdiener/kurse'; return; }
+	const fields = courseFields(c);
+	const change = async (fn, then) => { try { await fn(); then(); } catch (e) { toast(e.message); } };
+	const reload = () => viewKurs(v, ME, { api });
+	const dates = new Map(stamps.filter(x => x.course_id === id).map(x => [x.server_id, x.date]));
+	const date = h('input', { type: 'date', value: today(), max: today() });
+	const rows = servers.filter(s => dates.has(s.id) || (s.active && (!selectedLocation || s.location_ids.includes(+selectedLocation))));
+	const lv = listView({
+		search: { placeholder: _t('Search altar servers …'), text: s => s.first_name + ' ' + s.last_name },
+		headers: [_t('Name'), _t('Location'), _t('Date')], empty: _t('No altar servers found.'),
+		row: (s) => {
+			const cell = h('td', {}, dates.has(s.id) ? formatDate(dates.get(s.id)) : '–');
+			const box = h('input', { type: 'checkbox', checked: dates.has(s.id), onchange: async () => {
+				const value = box.checked ? date.value || today() : null;
+				try {
+					await api('/courses/' + id + '/stamp', { method: 'PUT', json: { server_id: s.id, date: value } });
+					if (value) dates.set(s.id, value); else dates.delete(s.id);
+					put(cell, value ? formatDate(value) : '–');
+				} catch (e) { toast(e.message); box.checked = dates.has(s.id); }
+			} });
+			return h('tr', {}, h('td', {}, checkField(s.last_name + ', ' + s.first_name, box)), h('td', { style: WIDE }, placeNames(locs)(s)), cell);
+		},
+	});
+	lv.setRows(rows);
+	put(v, lrPageHeader({ kicker: _t('Course'), title: c.name, actions: [menuButton(_t('Actions'), [
+		{ label: c.active ? _t('Deactivate') : _t('Activate'), onclick: () => change(() => api('/courses/' + id, { method: 'PUT', json: { active: !c.active } }), reload) },
+		{ label: _t('Delete'), danger: true, onclick: () => {
+			if (!confirm(_t('Delete course "{name}" and its stamps on all cards?', { name: c.name }))) return;
+			change(() => api('/courses/' + id, { method: 'DELETE' }), () => { location.hash = '#/messdiener/kurse'; });
+		} }])] }),
+		backLink('#/messdiener/kurse', _t('All courses')),
+		h('div', { class: 'lr-form lr-formgrid' }, ...fields.els, formActions(h('button', { class: 'lr-btn', onclick: () => {
+			if (!fields.values().name) { toast(_t('Name ist erforderlich')); return; }
+			return change(() => api('/courses/' + id, { method: 'PUT', json: fields.values() }), () => { toast(_t('Saved'), false); reload(); });
+		} }, _t('Save')))),
+		h('h2', { class: 'lr-section' }, _t('Who took part?')),
+		h('div', { class: 'lr-form lr-formgrid' }, field(_t('Date of the course'), date, 3, _t('Choose the date first, then tick the participants.'))),
+		lv.el);
 }
 
 /* ---- Locations (Kirchorte) ---- */
@@ -910,6 +1124,9 @@ mountApp({
 		'#/verwaltung/verfuegbarkeit': viewMatrix,
 		'#/verwaltung/statistik': viewStatistik,
 		'#/messdiener': viewMessdiener,
+		'#/messdiener/ausweis': viewAusweis,
+		'#/messdiener/kurse': viewKurse,
+		'#/messdiener/kurs': viewKurs,
 		'#/messdiener/neu': viewMessdienerNeu,
 		'#/messdiener/bearbeiten': viewMessdienerBearbeiten,
 		'#/verwaltung/orte': viewOrte,

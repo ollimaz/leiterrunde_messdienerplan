@@ -1,0 +1,37 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Leiterrunde
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\LeiterrundeMessdienerplan\Db;
+
+use OCA\Leiterrunde\Db\BaseEntity;
+
+/**
+ * A course that a child of our own list has taken.
+ *
+ * @method int getServerId()
+ * @method void setServerId(int $v)
+ * @method int getCourseId()
+ * @method void setCourseId(int $v)
+ * @method string getStampDate()
+ * @method void setStampDate(string $v)
+ * @method int getCreatedAt()
+ * @method void setCreatedAt(int $v)
+ */
+class Stamp extends BaseEntity {
+	protected int $serverId = 0;
+	protected int $courseId = 0;
+	protected string $stampDate = '';
+	protected int $createdAt = 0;
+
+	public function __construct() {
+		$this->addType('serverId', 'integer');
+		$this->addType('courseId', 'integer');
+		$this->addType('createdAt', 'integer');
+	}
+}

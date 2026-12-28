@@ -21,6 +21,7 @@ use OCA\LeiterrundeMessdienerplan\Db\Location;
 use OCA\LeiterrundeMessdienerplan\Db\LocationMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Server;
 use OCA\LeiterrundeMessdienerplan\Db\ServerMapper;
+use OCA\LeiterrundeMessdienerplan\Db\StampMapper;
 use OCA\LeiterrundeMessdienerplan\Service\ParticipantService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\IRequest;
@@ -79,6 +80,10 @@ class ServersControllerTest extends TestCase {
 			});
 			$cleaned[] = $m;
 		}
+		$stamps = $this->createMock(StampMapper::class);
+		$stamps->method('deleteForServer')->willReturnCallback(function (int $id): void {
+			$this->removed[] = 'stamps ' . $id;
+		});
 		$audit = $this->createMock(AuditService::class);
 		$audit->method('diff')->willReturnCallback(function (string $type, int $id, ?array $before, array $after): void {
 			$this->audited[] = [$type, $before, $after];
@@ -87,7 +92,7 @@ class ServersControllerTest extends TestCase {
 		$request->method('getParams')->willReturn($params);
 		return new ServersController(
 			$request, $this->createStub(LoggerInterface::class), $perm, $mapper, $locations, ...$cleaned,
-			...[new ParticipantService($this->createStub(PersonMapper::class), $mapper), $audit],
+			...[$stamps, new ParticipantService($this->createStub(PersonMapper::class), $mapper), $audit],
 		);
 	}
 
@@ -121,9 +126,9 @@ class ServersControllerTest extends TestCase {
 		$this->assertNull($r['phone']);
 	}
 
-	public function testDeleteRemovesInvitesAnswersAndDuties(): void {
+	public function testDeleteRemovesInvitesAnswersDutiesAndStamps(): void {
 		$this->assertSame(200, $this->controller()->destroy(7)->getStatus());
-		$this->assertSame([-7, -7, -7], $this->removed);
+		$this->assertSame([-7, -7, -7, 'stamps 7'], $this->removed);
 		$this->assertSame(['delete'], $this->writes);
 	}
 

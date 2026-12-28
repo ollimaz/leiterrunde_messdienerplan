@@ -305,3 +305,13 @@ test('a new altar server needs a name and a Kirchort', async () => {
 	assert.deepEqual(calls, [{ first_name: 'Lena', last_name: 'Muster', birthdate: null, guardian_name: null, phone: null, email: null, notes: null, location_ids: [5] }]);
 	assert.equal(location.hash, '#/messdiener');
 });
+
+test('cards and courses need the right for the list', async () => {
+	const { config, h, location } = setup();
+	const api = async () => { throw new Error('must not be called'); };
+	for (const route of ['#/messdiener/ausweis', '#/messdiener/kurse', '#/messdiener/kurs']) {
+		location.hash = route + '/1';
+		await config.routes[route](h('div'), me, { api });
+		assert.equal(location.hash, '#/plan');
+	}
+});

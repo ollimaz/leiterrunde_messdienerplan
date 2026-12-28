@@ -57,7 +57,7 @@ function setup() {
 		persistForm: () => ({ clear() {} }),
 		icon: () => h('ico'),
 	};
-	vm.runInNewContext(source, { window: { LeiterrundeUI: UI }, location, confirm: () => true });
+	vm.runInNewContext(source, { window: { LeiterrundeUI: UI }, document: { getElementById: () => null }, location, confirm: () => true });
 	const service = { id: 1, period_id: 2, title: 'Mass', service_date: '2026-11-10', location_id: 4, required: 2, assigned: [] };
 	const persons = [
 		{ id: 1, first_name: 'A', last_name: 'One', location_ids: [4] },
@@ -216,31 +216,35 @@ const servers = [
 ];
 const listMe = { caps: { ...me.caps, 'messdiener.children': true } };
 
-test('altar servers are listed once per Kirchort, without inactive ones', async () => {
+test('altar servers are listed per Kirchort, without inactive ones', async () => {
 	const { config, api, h } = setup();
 	const view = h('div');
-	await config.routes['#/verwaltung/messdiener'](view, listMe, { api: async p => p === '/servers' ? servers : api(p) });
-	const heads = [];
-	const walk = n => { if (n?.tag === 'h2') heads.push(n.children[0]); (n?.children || []).forEach(walk); };
-	walk(view);
-	assert.deepEqual(heads, ['Church A (2)', 'Church B (1)']);
+	await config.routes['#/messdiener'](view, listMe, { api: async p => p === '/servers' ? servers : api(p) });
+	const tabs = () => find(view, n => n.attrs?.class === 'lr-tabs').children;
+	const names = () => find(view, n => n.tag === 'tbody').children.length;
+	assert.deepEqual(tabs().map(t => t.children[0]), ['All (2)', 'Church A (2)', 'Church B (1)']);
+	assert.equal(names(), 2);
+	tabs()[2].attrs.onclick();
+	assert.equal(tabs()[2].attrs.class, 'active');
+	assert.equal(names(), 1);
 });
 
 test('the list of altar servers needs its own right', async () => {
 	const { config, h, location } = setup();
 	const api = async () => { throw new Error('must not be called'); };
-	for (const route of ['#/verwaltung/messdiener', '#/verwaltung/messdiener-neu', '#/verwaltung/messdiener-bearbeiten']) {
+	for (const route of ['#/messdiener', '#/messdiener/neu', '#/messdiener/bearbeiten']) {
 		location.hash = route;
 		await config.routes[route](h('div'), me, { api });
-		assert.equal(location.hash, '#/verwaltung');
+		assert.equal(location.hash, '#/plan');
 	}
+	assert.equal(config.nav.find(n => n.route === '#/messdiener').cap, 'messdiener.children');
 });
 
 test('a new altar server needs a name and a Kirchort', async () => {
 	const { config, api, h, toasts, location } = setup();
 	const calls = [];
 	const view = h('div');
-	await config.routes['#/verwaltung/messdiener-neu'](view, listMe, { api: async (p, o) => { if (o) { calls.push(JSON.parse(JSON.stringify(o.json))); return {}; } return api(p); } });
+	await config.routes['#/messdiener/neu'](view, listMe, { api: async (p, o) => { if (o) { calls.push(JSON.parse(JSON.stringify(o.json))); return {}; } return api(p); } });
 	const inputs = [];
 	const walk = n => { if (n?.tag === 'input') inputs.push(n); (n?.children || []).forEach(walk); };
 	walk(view);
@@ -254,5 +258,5 @@ test('a new altar server needs a name and a Kirchort', async () => {
 	inputs.filter(i => i.attrs.type === 'checkbox')[1].checked = true;
 	await save.attrs.onclick();
 	assert.deepEqual(calls, [{ first_name: 'Lena', last_name: 'Muster', birthdate: null, guardian_name: null, phone: null, email: null, notes: null, location_ids: [5] }]);
-	assert.equal(location.hash, '#/verwaltung/messdiener');
+	assert.equal(location.hash, '#/messdiener');
 });

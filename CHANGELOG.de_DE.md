@@ -6,7 +6,7 @@ Was sich für euch ändert. Ältere Versionen: https://github.com/ollimaz/leiter
 
 ### Neu
 
-- **Messdiener-Liste je Kirchort:** Unter „Verwaltung“, „Messdiener“ könnt ihr Kinder ohne Nextcloud-Konto eintragen, mit Eltern, Telefon und E-Mail. Ein Kind kann zu mehreren Kirchorten gehören.
+- **Messdiener-Liste je Kirchort:** Unter dem neuen Menüpunkt „Messdiener“ könnt ihr Kinder ohne Nextcloud-Konto eintragen, mit Eltern, Telefon und E-Mail. Ein Kind kann zu mehreren Kirchorten gehören.
 - **Im Dienstplan nutzbar:** Die Kinder lassen sich einladen und einteilen wie alle anderen. Ihre Antworten tragt ihr unter „Verfügbarkeit“ ein. Auf Wunsch ladet ihr nur die Messdiener eines Kirchorts ein.
 - **Datenschutz:** Die Liste mit den Kontaktdaten sehen zuerst nur Leiterrunde-Admins. Das lässt sich unter „Rollen & Berechtigungen“ ändern. Wer den Dienstplan verwaltet, sieht Namen und Kirchorte. Andere Rollen, zum Beispiel Kasse, sehen im Plan nur den Vornamen und den ersten Buchstaben des Nachnamens der Kinder.
 

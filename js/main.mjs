@@ -10,6 +10,7 @@ const APP = 'leiterrunde_messdienerplan';
 const NAV = [
 	{ route: '#/plan', label: _t('Plan'), cap: 'messdiener.read', icon: 'calendar' },
 	{ route: '#/mein', label: _t('My duties'), icon: 'account' },
+	{ route: '#/messdiener', label: _t('Altar servers'), cap: 'messdiener.children', icon: 'people' },
 	{ route: '#/verwaltung', label: _t('Administration'), cap: 'messdiener.manage', icon: 'clipboard' },
 ];
 
@@ -71,7 +72,6 @@ async function managePage(v, ME, api, current, draw, { withPeriod = true, action
 			tab('#/verwaltung', _t('Services and invitations')),
 			tab('#/verwaltung/verfuegbarkeit', _t('Availability')),
 			tab('#/verwaltung/statistik', _t('Statistics')),
-			ME.caps['messdiener.children'] ? tab('#/verwaltung/messdiener', _t('Altar servers')) : null,
 			tab('#/verwaltung/orte', _t('Locations'))),
 		body);
 	if (withPeriod && !selectedPeriod) { put(body, emptyState(_t('No periods yet. Create one above.'))); return; }
@@ -645,59 +645,67 @@ async function viewStatistik(v, ME, { api }) {
 	});
 }
 
-/* ---- Altar servers: our own list, one table per Kirchort ---- */
+/* ---- Altar servers: our own list, one tab per Kirchort ---- */
 let serverQuery = '', serverStatus = 'active';
 async function viewMessdiener(v, ME, { api }) {
-	if (!ME.caps['messdiener.children']) { location.hash = '#/verwaltung'; return; }
-	await managePage(v, ME, api, '#/verwaltung/messdiener', async (body, _period, reload) => {
-		const [servers, locs] = await Promise.all([api('/servers'), api('/locations')]);
-		const change = async (fn) => { try { await fn(); reload(); } catch (e) { toast(e.message); } };
-		const name = (s) => s.first_name + ' ' + s.last_name;
-		const setActive = (s) => change(() => api('/servers/' + s.id, { method: 'PUT', json: { active: !s.active } }));
-		const del = (s) => {
-			if (!confirm(_t('Delete {name} with all answers and duties? To keep past plans complete, deactivate instead.', { name: name(s) }))) return;
-			return change(() => api('/servers/' + s.id, { method: 'DELETE' }));
+	if (!ME.caps['messdiener.children']) { location.hash = '#/plan'; return; }
+	const reload = () => viewMessdiener(v, ME, { api });
+	const [servers, locs] = await Promise.all([api('/servers'), api('/locations')]);
+	const change = async (fn) => { try { await fn(); await reload(); } catch (e) { toast(e.message); } };
+	const name = (s) => s.first_name + ' ' + s.last_name;
+	const setActive = (s) => change(() => api('/servers/' + s.id, { method: 'PUT', json: { active: !s.active } }));
+	const del = (s) => {
+		if (!confirm(_t('Delete {name} with all answers and duties? To keep past plans complete, deactivate instead.', { name: name(s) }))) return;
+		return change(() => api('/servers/' + s.id, { method: 'DELETE' }));
+	};
+	const editRoute = (s) => '#/messdiener/bearbeiten/' + s.id;
+	const locNames = (s) => locs.filter(l => s.location_ids.includes(l.id)).map(l => l.name).join(', ');
+	const row = (s) => h('tr', {},
+		leadCell(s.last_name + ', ' + s.first_name, s.notes, editRoute(s)),
+		h('td', {}, s.birthdate ? formatDate(s.birthdate) : '–'),
+		h('td', {}, locNames(s)),
+		h('td', {}, s.guardian_name || '–'),
+		h('td', {}, s.phone ? h('div', {}, h('a', { href: 'tel:' + s.phone.replace(/[^+\d]/g, '') }, s.phone)) : null,
+			s.email ? h('div', {}, h('a', { href: 'mailto:' + s.email }, s.email)) : null,
+			s.phone || s.email ? null : '–'),
+		h('td', { class: 'lr-actions' }, s.active ? null : badge('inaktiv'), menuButton(_t('Actions'), [
+			{ label: _t('Edit'), onclick: () => { location.hash = editRoute(s); } },
+			{ label: s.active ? _t('Deactivate') : _t('Activate'), onclick: () => setActive(s) },
+			{ label: _t('Delete'), danger: true, onclick: () => del(s) },
+		])));
+	const tabs = h('div', { class: 'lr-tabs' }), list = h('div', {});
+	const render = () => {
+		const q = serverQuery.trim().toLowerCase();
+		const found = servers.filter(s => (!serverStatus || s.active === (serverStatus === 'active'))
+			&& (!q || [name(s), s.guardian_name].join(' ').toLowerCase().includes(q)));
+		const at = (id) => found.filter(s => !id || s.location_ids.includes(+id));
+		const pick = (id) => { // the tabs and the choice in the sidebar are the same filter
+			selectedLocation = id;
+			const side = document.getElementById('lr-location-filter');
+			if (side) side.value = id;
+			render();
 		};
-		const edit = (s) => { location.hash = '#/verwaltung/messdiener-bearbeiten/' + s.id; };
-		const row = (s) => h('tr', {},
-			leadCell(s.last_name + ', ' + s.first_name, [s.birthdate ? formatDate(s.birthdate) : null, s.notes].filter(Boolean).join(' · '), '#/verwaltung/messdiener-bearbeiten/' + s.id),
-			h('td', {}, s.guardian_name || '–'),
-			h('td', {}, s.phone ? h('div', {}, h('a', { href: 'tel:' + s.phone.replace(/[^+\d]/g, '') }, s.phone)) : null,
-				s.email ? h('div', {}, h('a', { href: 'mailto:' + s.email }, s.email)) : null,
-				s.phone || s.email ? null : '–'),
-			h('td', {}, badge(s.active ? 'aktiv' : 'inaktiv')),
-			h('td', { class: 'lr-actions' }, menuButton(_t('Actions'), [
-				{ label: _t('Edit'), onclick: () => edit(s) },
-				{ label: s.active ? _t('Deactivate') : _t('Activate'), onclick: () => setActive(s) },
-				{ label: _t('Delete'), danger: true, onclick: () => del(s) },
-			])));
-		const lists = h('div', {});
-		const render = () => {
-			const q = serverQuery.trim().toLowerCase();
-			const shown = servers.filter(s => (!serverStatus || s.active === (serverStatus === 'active'))
-				&& (!q || [name(s), s.guardian_name].join(' ').toLowerCase().includes(q)));
-			const groups = locs.filter(l => !selectedLocation || String(l.id) === selectedLocation)
-				.map(l => [l, shown.filter(s => s.location_ids.includes(l.id))])
-				.filter(([l, list]) => list.length || selectedLocation);
-			put(lists, ...(groups.length ? groups.flatMap(([l, list]) => [
-				h('h2', { class: 'lr-section' }, l.name + ' (' + list.length + ')'),
-				list.length ? h('table', { class: 'lr-table' },
-					h('thead', {}, h('tr', {}, h('th', {}, _t('Name')), h('th', {}, _t('Parents')), h('th', {}, _t('Contact')), h('th', {}, _t('Status')), h('th', {}))),
-					h('tbody', {}, ...list.map(row))) : emptyState(_t('No altar servers found.')),
-			]) : [emptyState(servers.length ? _t('No altar servers found.') : _t('No altar servers yet.'))]));
-		};
-		const search = h('input', { type: 'search', placeholder: _t('Search altar servers …'), 'aria-label': _t('Search altar servers …'), value: serverQuery, oninput: (e) => { serverQuery = e.target.value; render(); } });
-		const status = h('select', { 'aria-label': _t('Status'), onchange: (e) => { serverStatus = e.target.value; render(); } },
-			...[['active', _t('Active')], ['inactive', _t('Inactive')], ['', _t('All')]].map(([val, label]) => h('option', { value: val, selected: val === serverStatus }, label)));
-		put(body,
-			h('p', { class: 'lr-muted', style: 'margin-bottom:12px' }, _t('Children without a Nextcloud account. Leaders who also serve stay in the people list.')),
-			h('div', { class: 'lr-search' }, search, status), lists);
-		render();
-	}, { withPeriod: false, action: h('button', { class: 'lr-btn', onclick: () => { location.hash = '#/verwaltung/messdiener-neu'; } }, _t('New altar server')) });
+		const tab = (id, label) => h('button', { type: 'button', class: selectedLocation === id ? 'active' : '', 'aria-current': selectedLocation === id ? 'page' : 'false', onclick: () => pick(id) },
+			label + ' (' + at(id).length + ')');
+		put(tabs, tab('', _t('All')), ...locs.filter(l => l.active || at(l.id).length).map(l => tab(String(l.id), l.name)));
+		const shown = at(selectedLocation);
+		put(list, shown.length ? h('table', { class: 'lr-table' },
+			h('thead', {}, h('tr', {}, h('th', {}, _t('Name')), h('th', {}, _t('Date of birth')), h('th', {}, _t('Location')), h('th', {}, _t('Parents')), h('th', {}, _t('Contact')), h('th', {}))),
+			h('tbody', {}, ...shown.map(row)))
+			: emptyState(servers.length ? _t('No altar servers found.') : _t('No altar servers yet.')));
+	};
+	const search = h('input', { type: 'search', placeholder: _t('Search altar servers …'), 'aria-label': _t('Search altar servers …'), value: serverQuery, oninput: (e) => { serverQuery = e.target.value; render(); } });
+	const status = h('select', { 'aria-label': _t('Status'), onchange: (e) => { serverStatus = e.target.value; render(); } },
+		...[['active', _t('Active')], ['inactive', _t('Inactive')], ['', _t('All')]].map(([val, label]) => h('option', { value: val, selected: val === serverStatus }, label)));
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Altar servers'),
+		lede: _t('Children without a Nextcloud account. Leaders who also serve stay in the people list.'),
+		actions: [h('button', { class: 'lr-btn', onclick: () => { location.hash = '#/messdiener/neu'; } }, _t('New altar server'))] }),
+		tabs, h('div', { class: 'lr-search' }, search, status), list);
+	render();
 }
 
 async function serverForm(v, ME, api, server) {
-	const back = () => { location.hash = '#/verwaltung/messdiener'; };
+	const back = () => { location.hash = '#/messdiener'; };
 	const s = server || {};
 	const locs = (await api('/locations')).filter(l => l.active || s.location_ids?.includes(l.id));
 	const input = (key, attrs = {}) => h('input', { value: s[key] ?? '', ...attrs });
@@ -734,11 +742,11 @@ async function serverForm(v, ME, api, server) {
 			: emptyState(_t('Create a location first.')));
 }
 async function viewMessdienerNeu(v, ME, { api }) {
-	if (!ME.caps['messdiener.children']) { location.hash = '#/verwaltung'; return; }
+	if (!ME.caps['messdiener.children']) { location.hash = '#/plan'; return; }
 	await serverForm(v, ME, api, null);
 }
 async function viewMessdienerBearbeiten(v, ME, { api }) {
-	if (!ME.caps['messdiener.children']) { location.hash = '#/verwaltung'; return; }
+	if (!ME.caps['messdiener.children']) { location.hash = '#/plan'; return; }
 	await serverForm(v, ME, api, await api('/servers/' + location.hash.split('/')[3]));
 }
 
@@ -853,9 +861,9 @@ mountApp({
 		'#/verwaltung/zeitraum-neu': viewZeitraumNeu,
 		'#/verwaltung/verfuegbarkeit': viewMatrix,
 		'#/verwaltung/statistik': viewStatistik,
-		'#/verwaltung/messdiener': viewMessdiener,
-		'#/verwaltung/messdiener-neu': viewMessdienerNeu,
-		'#/verwaltung/messdiener-bearbeiten': viewMessdienerBearbeiten,
+		'#/messdiener': viewMessdiener,
+		'#/messdiener/neu': viewMessdienerNeu,
+		'#/messdiener/bearbeiten': viewMessdienerBearbeiten,
 		'#/verwaltung/orte': viewOrte,
 		'#/verwaltung/ort-neu': viewOrtNeu,
 		...MOVED,

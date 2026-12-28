@@ -2,7 +2,6 @@
     "translations": {
         "All locations": "Alle Kirchorte",
         "No answer": "Keine Antwort",
-        "Show everyone": "Alle Personen anzeigen",
         "Activate": "Aktivieren",
         "Address": "Adresse",
         "Administration": "Verwaltung",
@@ -64,7 +63,6 @@
         "Person": "Person",
         "Plan": "Dienstplan",
         "Please fill title, date and location": "Bitte Titel, Datum und Kirchort ausfüllen",
-        "Please select a person": "Bitte eine Person auswählen",
         "Poll closed – assignment done.": "Abfrage geschlossen – Einteilung erfolgt.",
         "Poll is closed – answers are read-only.": "Abfrage geschlossen – Antworten schreibgeschützt.",
         "Poll is open – invited people can answer.": "Abfrage läuft – Eingeladene können antworten.",
@@ -148,7 +146,6 @@
         "Services and invitations": "Dienste und Einladungen",
         "Delete period": "Zeitraum löschen",
         "Altar servers": "Messdiener",
-        "Altar server": "Messdiener",
         "New altar server": "Neuer Messdiener",
         "No altar servers found.": "Keine Messdiener gefunden.",
         "No altar servers yet.": "Noch keine Messdiener eingetragen.",
@@ -178,7 +175,14 @@
         "Invalid date of birth": "Ungültiges Geburtsdatum",
         "Invalid location": "Ungültiger Kirchort",
         "Location still has altar servers": "Diesem Kirchort sind noch Messdiener zugeordnet",
-        "Manage list of altar servers with contact details": "Messdiener-Liste mit Kontaktdaten verwalten"
+        "Manage list of altar servers with contact details": "Messdiener-Liste mit Kontaktdaten verwalten",
+        "Allow exceptions": "Ausnahmen zulassen",
+        "Not invited": "Nicht eingeladen",
+        "Wrong church": "Anderer Kirchort",
+        "No time": "Keine Zeit",
+        "Already on duty that day": "An dem Tag schon eingeteilt",
+        "Answer": "Antwort",
+        "Invite someone else": "Andere Person einladen"
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

@@ -23,6 +23,7 @@ use OCA\LeiterrundeMessdienerplan\Db\Period;
 use OCA\LeiterrundeMessdienerplan\Db\PeriodMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Server;
 use OCA\LeiterrundeMessdienerplan\Db\ServerMapper;
+use OCA\LeiterrundeMessdienerplan\Db\Service;
 use OCA\LeiterrundeMessdienerplan\Db\ServiceMapper;
 use OCA\LeiterrundeMessdienerplan\Service\AssignmentService;
 use OCA\LeiterrundeMessdienerplan\Service\ParticipantService;
@@ -47,7 +48,7 @@ class InvitesBulkTest extends TestCase {
 	 * @param int[] $alreadyInvited
 	 * @param Server[] $servers
 	 */
-	private function controller(array $persons, array $alreadyInvited = [], bool $allowed = true, array $servers = []): PeriodsController {
+	private function controller(array $persons, array $alreadyInvited = [], bool $allowed = true, array $servers = [], array $serviceLocations = []): PeriodsController {
 		$this->inserted = [];
 		$perm = $this->createMock(PermissionService::class);
 		$perm->expects($this->once())->method('require')->with('messdiener.manage')->willReturnCallback(static function () use ($allowed): void {
@@ -65,6 +66,12 @@ class InvitesBulkTest extends TestCase {
 		)));
 		$serverMapper = $this->createMock(ServerMapper::class);
 		$serverMapper->method('findAll')->willReturnCallback(static fn (bool $onlyActive = false) => array_values(array_filter($servers, static fn (Server $s) => !$onlyActive || $s->getActive())));
+		$serviceMapper = $this->createStub(ServiceMapper::class);
+		$serviceMapper->method('findForPeriod')->willReturn(array_map(static function (int $location): Service {
+			$s = new Service();
+			$s->setLocationId($location);
+			return $s;
+		}, $serviceLocations));
 		$invites = $this->createMock(InviteMapper::class);
 		$invites->method('findForPerson')->willReturnCallback(static fn (int $periodId, int $personId) => in_array($personId, $alreadyInvited, true) ? new Invite() : null);
 		$invites->method('insert')->willReturnCallback(function (Invite $i): Invite {
@@ -75,7 +82,7 @@ class InvitesBulkTest extends TestCase {
 		$invites->expects($this->never())->method('delete');
 		return new PeriodsController(
 			$this->createStub(IRequest::class), $this->createStub(LoggerInterface::class), $perm, $periods,
-			$this->createStub(ServiceMapper::class), $invites, $this->createStub(AvailabilityMapper::class),
+			$serviceMapper, $invites, $this->createStub(AvailabilityMapper::class),
 			$this->createStub(AssignmentMapper::class), new ParticipantService($personMapper, $serverMapper), $this->createStub(AssignmentService::class),
 			$this->createStub(AuditService::class),
 		);
@@ -122,6 +129,11 @@ class InvitesBulkTest extends TestCase {
 		$c = $this->controller([$this->person(1, 'aktiv', '3'), $this->person(2, 'aktiv', '4')], [], true, $servers);
 		$c->invitesBulk(5, true, 3);
 		$this->assertSame([1, -1, -2], $this->inserted);
+
+		// Without a chosen location, only the locations with a service in this period count.
+		$c = $this->controller([$this->person(2, 'aktiv', '4')], [], true, $servers, [3, 3]);
+		$c->invitesBulk(5, true);
+		$this->assertSame([-1, -2], $this->inserted);
 	}
 
 	public function testRequiresManageRight(): void {

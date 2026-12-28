@@ -8,6 +8,7 @@ What is new for the people using this app. Older versions: https://github.com/ol
 
 - **List of altar servers per location:** Under the new menu item “Altar servers” you can enter children without a Nextcloud account, with their parents, phone and email. A child can belong to several locations.
 - **Part of the duty plan:** The children can be invited and assigned like everybody else. You enter their answers under “Availability”. You can also invite only the altar servers of one location.
+- **Everybody in one list:** Under “Administration”, and when you assign a service, you always see all altar servers. Those who do not fit are greyed out with the reason, for example “Wrong church” or “No time”. With “Allow exceptions” you can still choose them.
 - **Privacy:** At first only Leiterrunde admins see the list with the contact details. You can change this under “Roles & permissions”. Those who manage the plan see names and locations. Other roles, for example treasurers, only see the first name and the first letter of the last name of the children.
 
 ## 0.0.10 – 2026-12-25

@@ -53,29 +53,31 @@ class ParticipantService {
 		return $p['last_name'] . ', ' . $p['first_name'];
 	}
 
-	/** Active altar servers for the pickers: names and locations only. */
-	public function serverOptions(): array {
-		return array_map(fn (Server $s) => $this->fromServer($s), $this->serverMapper->findAll(true));
+	/**
+	 * All active altar servers: our own list, and people with a default location. Names and locations only.
+	 * @return list<array{id:int, first_name:string, last_name:string, location_ids:int[], server:bool}>
+	 */
+	public function activeServers(): array {
+		$out = [];
+		foreach ($this->personMapper->findAll(null, null, 2000, activeOnly: true) as $p) {
+			$locations = self::personLocations($p->getCustomFields());
+			if ($locations !== []) {
+				$out[] = [
+					'id' => $p->getId(), 'first_name' => $p->getFirstName(), 'last_name' => $p->getLastName(),
+					'location_ids' => $locations, 'server' => false,
+				];
+			}
+		}
+		return array_merge($out, array_map(fn (Server $s) => $this->fromServer($s), $this->serverMapper->findAll(true)));
 	}
 
 	/**
-	 * Ids of all active altar servers: our own list, and people with a default location.
+	 * @param int[] $locationIds only servers of these locations, empty for all
 	 * @return int[]
 	 */
-	public function activeServerIds(?int $locationId = null): array {
-		$ids = [];
-		foreach ($this->personMapper->findAll(null, null, 2000, activeOnly: true) as $p) {
-			$locations = self::personLocations($p->getCustomFields());
-			if ($locations !== [] && ($locationId === null || in_array($locationId, $locations, true))) {
-				$ids[] = $p->getId();
-			}
-		}
-		foreach ($this->serverMapper->findAll(true) as $s) {
-			if ($locationId === null || in_array($locationId, $s->locations(), true)) {
-				$ids[] = $s->participantId();
-			}
-		}
-		return $ids;
+	public function activeServerIds(array $locationIds = []): array {
+		$fits = static fn (array $p) => $locationIds === [] || array_intersect($locationIds, $p['location_ids']) !== [];
+		return array_column(array_filter($this->activeServers(), $fits), 'id');
 	}
 
 	private function fromServer(Server $s): array {

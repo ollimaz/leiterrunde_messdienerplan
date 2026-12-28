@@ -20,6 +20,7 @@ use OCA\LeiterrundeMessdienerplan\Db\Invite;
 use OCA\LeiterrundeMessdienerplan\Db\InviteMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Period;
 use OCA\LeiterrundeMessdienerplan\Db\PeriodMapper;
+use OCA\LeiterrundeMessdienerplan\Db\Service;
 use OCA\LeiterrundeMessdienerplan\Db\ServiceMapper;
 use OCA\LeiterrundeMessdienerplan\Service\AssignmentService;
 use OCA\LeiterrundeMessdienerplan\Service\ParticipantService;
@@ -205,13 +206,15 @@ class PeriodsController extends ApiController {
 		});
 	}
 
-	/** Invite every active altar server in one call, optionally only those of one location; inactive and former people are left out. */
+	/** Invite every active altar server in one call, of one location or else of all locations with a service in the period; inactive and former people are left out. */
 	#[NoAdminRequired]
 	public function invitesBulk(int $id, ?bool $all = null, ?int $location_id = null): JSONResponse {
 		return $this->wrap(function () use ($id, $all, $location_id) {
 			$this->perm->require('messdiener.manage');
 			$this->mapper->find($id);
-			$candidates = $all ? $this->participants->activeServerIds($location_id) : [];
+			$locations = $location_id !== null ? [$location_id]
+				: array_map(static fn (Service $s) => $s->getLocationId(), $this->serviceMapper->findForPeriod($id));
+			$candidates = $all ? $this->participants->activeServerIds($locations) : [];
 			$invited = 0;
 			foreach ($candidates as $pid) {
 				if ($this->inviteMapper->findForPerson($id, $pid) !== null) {

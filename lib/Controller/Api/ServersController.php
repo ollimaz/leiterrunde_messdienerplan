@@ -71,7 +71,7 @@ class ServersController extends ApiController {
 	public function options(): JSONResponse {
 		return $this->wrap(function () {
 			$this->perm->require('messdiener.manage');
-			return $this->participants->serverOptions();
+			return $this->participants->activeServers();
 		});
 	}
 

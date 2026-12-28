@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Leiterrunde
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-const { mountApp, h, put, badge, toast, formatDate, lrPageHeader, lrFigures, field, formActions, emptyState, personPicker, personMultiSelect, checkField, listView, persistForm, menuButton, leadCell } = window.LeiterrundeUI;
+const { mountApp, h, put, badge, toast, formatDate, lrPageHeader, lrFigures, field, formActions, emptyState, personMultiSelect, checkField, listView, persistForm, menuButton, leadCell } = window.LeiterrundeUI;
 const { t: _t } = window.LeiterrundeUI.l10n('leiterrunde_messdienerplan');
 const { lrLocale } = window.LeiterrundeUI;
 
@@ -122,6 +122,38 @@ function serviceListView(scope, canManage, empty) {
 	});
 }
 
+/** Cell with its own full line in the card view of small screens. */
+const WIDE = 'grid-column:1/-1;white-space:normal';
+
+/**
+ * Everybody in one list. Those who cannot be chosen stay visible with the
+ * reason; "Allow exceptions" makes them selectable, except where fixed is set.
+ * rows: [{ person, on, reasons: [], fixed, info }], toggle(row) does the change.
+ */
+function choiceList({ headers, rows, places, toggle, empty }) {
+	const exceptions = h('input', { type: 'checkbox' });
+	const rank = (r) => r.on ? 0 : r.reasons.length ? 2 : 1;
+	const byName = (r) => r.person.last_name + ', ' + r.person.first_name;
+	const lv = listView({
+		search: { placeholder: _t('Search altar servers …'), text: byName },
+		headers, empty,
+		row: (r) => {
+			const off = !r.on && r.reasons.length > 0;
+			const box = h('input', { type: 'checkbox', checked: r.on, disabled: off && (r.fixed || !exceptions.checked), 'aria-label': byName(r),
+				onchange: async () => { box.disabled = true; await toggle(r); show(); } });
+			return h('tr', { style: off ? 'color:var(--color-text-maxcontrast)' : null },
+				h('td', {}, h('label', { style: 'display:flex;align-items:center;gap:12px;margin:0;padding:0;font-size:inherit;color:inherit' }, box, h('strong', {}, byName(r)))),
+				h('td', { style: WIDE }, places(r.person) || '–'),
+				h('td', { style: WIDE }, r.info, ...r.reasons.map(x => h('span', { class: 'lr-badge missing', style: 'margin-right:6px' }, x))));
+		},
+	});
+	const show = () => lv.setRows([...rows].sort((a, b) => rank(a) - rank(b) || byName(a).localeCompare(byName(b), lrLocale())));
+	exceptions.addEventListener('change', show);
+	show();
+	return h('div', {}, checkField(_t('Allow exceptions'), exceptions), lv.el);
+}
+const placeNames = (locs) => (p) => locs.filter(l => (p.location_ids || []).includes(l.id)).map(l => l.name).join(', ');
+
 /* ---- Plan: services + assignments of a period ---- */
 async function viewPlan(v, ME, { api }) {
 	const canManage = ME.caps['messdiener.manage'];
@@ -152,37 +184,36 @@ async function viewDienst(v, ME, { api, coreApi }) {
 	const body = h('div', {});
 	const reload = () => viewDienst(v, ME, { api, coreApi });
 
-	const matrix = canManage ? await api('/availability?period_id=' + s.period_id) : null;
-	const invitedPersons = (matrix?.persons || []).map(p => ({ ...p,
-		picker_sublabel: matrix.cells[s.id]?.[p.id] === 'yes' ? _t('Yes') : matrix.cells[s.id]?.[p.id] === 'no' ? _t('No') : _t('No answer'),
-	}));
-
+	const [matrix, everyone, places] = canManage ? await Promise.all([
+		api('/availability?period_id=' + s.period_id), api('/servers/options'), api('/locations')]) : [];
 	const removeAssign = async (a) => {
 		if (!confirm(_t('Remove {name} from this service?', { name: a.person_name }))) return;
 		try { await api('/services/' + s.id + '/assignments/' + a.id, { method: 'DELETE' }); reload(); }
 		catch (e) { toast(e.message); }
 	};
 
-	let pSel = null;
-	const pickerWrap = h('div', {});
-	const allPeople = h('input', { type: 'checkbox' });
-	const renderPicker = () => {
-		pSel = null;
-		const locationId = selectedLocation || String(s.location_id);
-		const assigned = new Set(s.assigned.map(a => a.person_id));
-		const candidates = invitedPersons.filter(p => !assigned.has(p.id) && (allPeople.checked || p.location_ids.some(l => String(l) === locationId)));
-		put(pickerWrap, personPicker({ persons: candidates, onChange: pid => { pSel = pid; } }));
-	};
-	allPeople.addEventListener('change', renderPicker);
-	if (canManage) renderPicker();
-	const assignForm = canManage ? h('div', { class: 'lr-form lr-formgrid' },
-		field(_t('Person'), pickerWrap, 6),
-		field(_t('Show everyone'), allPeople, 6),
-		formActions(h('button', { class: 'lr-btn', onclick: async () => {
-			if (!pSel) { toast(_t('Please select a person')); return; }
-			try { await api('/services/' + s.id + '/assignments', { method: 'POST', json: { person_id: +pSel } }); reload(); }
-			catch (e) { toast(e.message); }
-		} }, _t('Assign')))) : null;
+	let assignForm = null;
+	if (canManage) {
+		const answers = matrix.cells[s.id] || {}, assignedIds = new Set(s.assigned.map(a => a.person_id));
+		const invitedIds = new Set(matrix.persons.map(p => p.id));
+		const sameDay = new Set(matrix.services.filter(o => o.id !== s.id && o.service_date === s.service_date).flatMap(o => matrix.assigned?.[o.id] || []));
+		const rows = [...matrix.persons, ...everyone.filter(p => !invitedIds.has(p.id))].filter(p => !assignedIds.has(p.id)).map(person => {
+			const isInvited = invitedIds.has(person.id);
+			return { person, on: false, fixed: !isInvited, reasons: [
+				isInvited ? null : _t('Not invited'),
+				person.location_ids.length && !person.location_ids.includes(s.location_id) ? _t('Wrong church') : null,
+				answers[person.id] === 'no' ? _t('No time') : null,
+				sameDay.has(person.id) ? _t('Already on duty that day') : null,
+			].filter(Boolean),
+			info: answers[person.id] === 'yes' ? h('span', { class: 'lr-badge ok', style: 'margin-right:6px' }, _t('Yes')) : isInvited && !answers[person.id] ? _t('No answer') + ' ' : null };
+		});
+		assignForm = choiceList({ rows, places: placeNames(places), empty: _t('Nobody invited yet.'),
+			headers: [_t('Person'), _t('Location'), _t('Answer')],
+			toggle: async (r) => {
+				try { await api('/services/' + s.id + '/assignments', { method: 'POST', json: { person_id: r.person.id } }); await reload(); }
+				catch (e) { toast(e.message); }
+			} });
+	}
 
 	const del = async () => {
 		if (!confirm(_t('Delete service "{title}"?', { title: s.title }))) return;
@@ -235,8 +266,9 @@ async function viewDienst(v, ME, { api, coreApi }) {
 
 	put(body, canManage ? form : factsDl,
 		h('h2', { class: 'lr-section' }, _t('Assigned')),
-		assignForm,
-		assignedList);
+		assignedList,
+		assignForm ? h('h2', { class: 'lr-section' }, _t('Assign')) : null,
+		assignForm);
 
 	const cells = matrix?.cells?.[s.id] || {};
 	const invited = matrix?.persons || [];
@@ -325,7 +357,7 @@ async function viewMein(v, ME, { api }) {
 /* ---- Administration: periods, services (with recurrence), invites ---- */
 async function viewVerwaltung(v, ME, { api, coreApi }) {
 	await managePage(v, ME, api, '#/verwaltung', async (body, current, reload) => {
-		const [period, services, invites, people, servers, locs, matrix] = await Promise.all([
+		const [period, services, invites, people, everyone, locs, matrix] = await Promise.all([
 			api('/periods/' + current),
 			api('/services?period_id=' + current),
 			api('/periods/' + current + '/invites'),
@@ -335,7 +367,6 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			api('/availability?period_id=' + current).catch(() => null),
 		]);
 		const locName = (id) => locs.find(l => l.id === id)?.name;
-		const persons = [...people, ...servers.map(s => ({ ...s, picker_sublabel: [_t('Altar server'), ...s.location_ids.map(locName)].filter(Boolean).join(' · ') }))];
 		const invitedIds = new Set(invites.map(i => i.person_id));
 		const answeredOf = (pid) => services.filter(s => (matrix?.cells?.[s.id] || {})[pid]).length;
 
@@ -365,37 +396,50 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			} catch (e) { toast(e.message); }
 		};
 
-		/* invites: multi-select picker adds people one after another; the chip
-		   list underneath shows how many services each person already answered */
-		const chipsWrap = h('div', {});
-		const renderChips = () => put(chipsWrap, invites.length
-			? h('div', { class: 'lr-chips' }, ...invites.map(i => h('span', { class: 'lr-chip' }, i.person_name,
-				services.length && period.status === 'open'
-					? h('span', { class: 'lr-chip-prog', title: _t('answered') }, answeredOf(i.person_id) + '/' + services.length)
-					: null,
-				h('button', { class: 'lr-chip-x', 'aria-label': _t('Remove'), title: _t('Remove'), onclick: () => removeInvite(i) }, '×'))))
-			: emptyState(_t('Nobody invited yet.')));
+		/* invites: everybody is listed; who does not fit the churches of this
+		   period or has no time stays visible with the reason */
+		const wanted = new Set(selectedLocation ? [+selectedLocation] : services.map(s => s.location_id));
+		const rowOf = (person) => {
+			const places = person.location_ids || [];
+			const own = services.filter(s => (!wanted.size || wanted.has(s.location_id)) && (!places.length || places.includes(s.location_id)));
+			const no = own.length && own.every(s => (matrix?.cells?.[s.id] || {})[person.id] === 'no');
+			const on = invitedIds.has(person.id);
+			return { person, on, reasons: [
+				wanted.size && places.length && !places.some(l => wanted.has(l)) ? _t('Wrong church') : null,
+				no ? _t('No time') : null,
+			].filter(Boolean),
+			info: on ? h('span', { style: 'margin-right:6px' }, h('span', { class: 'lr-badge ok' }, _t('Invited')), ' ',
+				services.length ? _t('Answered {done}/{total}', { done: answeredOf(person.id), total: services.length }) : null) : null };
+		};
 		const removeInvite = async (inv) => {
 			if (!confirm(_t('Remove {name} from this period?', { name: inv.person_name }))) return;
-			try {
-				await api('/periods/' + period.id + '/invites/' + inv.id, { method: 'DELETE' });
-				invites.splice(invites.indexOf(inv), 1);
-				invitedIds.delete(inv.person_id);
-				renderChips();
-			}
-			catch (e) { toast(e.message); }
+			await api('/periods/' + period.id + '/invites/' + inv.id, { method: 'DELETE' });
+			invites.splice(invites.indexOf(inv), 1);
+			invitedIds.delete(inv.person_id);
 		};
+		const addInvite = async (id) => {
+			invites.push(await api('/periods/' + period.id + '/invites', { method: 'POST', json: { person_id: id } }));
+			invitedIds.add(id);
+		};
+		const known = new Set(everyone.map(p => p.id));
+		const invitedOthers = (matrix?.persons || []).filter(p => !known.has(p.id));
+		const inviteList = choiceList({ rows: [...everyone, ...invitedOthers].map(rowOf), places: placeNames(locs), empty: _t('No altar servers yet.'),
+			headers: [_t('Person'), _t('Location'), _t('Status')],
+			toggle: async (r) => {
+				try {
+					if (r.on) await removeInvite(invites.find(i => i.person_id === r.person.id));
+					else await addInvite(r.person.id);
+					Object.assign(r, rowOf(r.person)); // no reload, so that search and scrolling stay
+					renderFigures();
+				} catch (e) { toast(e.message); }
+			} });
+		/* people without a Kirchort are not altar servers, but can help out */
 		const picker = personMultiSelect({
-			persons,
+			persons: people.filter(p => !known.has(p.id)),
 			isSelected: (it) => invitedIds.has(it.id),
 			onAdd: async (p) => {
 				if (!p || invitedIds.has(p.id)) return;
-				try {
-					const row = await api('/periods/' + period.id + '/invites', { method: 'POST', json: { person_id: +p.id } });
-					invites.push(row);
-					invitedIds.add(row.person_id);
-					renderChips();
-				}
+				try { await addInvite(p.id); await reload(); }
 				catch (e) { toast(e.message); }
 			},
 		});
@@ -407,8 +451,16 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 				reload();
 			} catch (err) { toast(err.message); e.target.disabled = false; }
 		};
-		renderChips();
-		const fullyAnswered = services.length ? invites.filter(i => answeredOf(i.person_id) === services.length).length : 0;
+		const figuresEl = h('div', {});
+		const renderFigures = () => {
+			const fullyAnswered = services.length ? invites.filter(i => answeredOf(i.person_id) === services.length).length : 0;
+			put(figuresEl, lrFigures([
+				{ label: _t('Services'), value: services.length },
+				{ label: _t('Invited'), value: invites.length },
+				{ label: _t('Fully answered'), value: fullyAnswered + '/' + invites.length, state: fullyAnswered >= invites.length ? 'ok' : 'warn' },
+			]));
+		};
+		renderFigures();
 
 		put(body,
 			h('div', { class: 'lr-periodhead', style: 'margin:0 0 16px' },
@@ -420,11 +472,7 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 						period.status === 'closed' ? { label: _t('Re-run assignment'), onclick: reassign } : null,
 						{ label: _t('Delete period'), danger: true, onclick: delPeriod },
 					].filter(Boolean)))),
-			lrFigures([
-				{ label: _t('Services'), value: services.length },
-				{ label: _t('Invited'), value: invites.length },
-				{ label: _t('Fully answered'), value: fullyAnswered + '/' + invites.length, state: fullyAnswered >= invites.length ? 'ok' : 'warn' },
-			]),
+			figuresEl,
 			h('h2', { class: 'lr-section' }, _t('Services'), ' ',
 				h('button', { class: 'lr-btn secondary lr-btn-sm', onclick: () => location.hash = '#/verwaltung/dienst-neu/' + period.id }, _t('New service'))),
 			(() => {
@@ -435,8 +483,8 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 			h('h2', { class: 'lr-section' }, _t('Invited people'), ' ',
 				h('button', { class: 'lr-btn secondary lr-btn-sm', title: _t('All active altar servers, and people with a default Kirchort on their person record'), onclick: inviteAll },
 					selectedLocation ? _t('Invite all messdiener of {name}', { name: locName(+selectedLocation) }) : _t('Invite all messdiener'))),
-			h('div', { class: 'lr-form lr-formgrid' }, field(_t('Person'), picker, 6)),
-			chipsWrap);
+			inviteList,
+			h('div', { class: 'lr-form lr-formgrid', style: 'margin-top:20px' }, field(_t('Invite someone else'), picker, 6)));
 	}, { action: newPeriodButton() });
 }
 
@@ -663,7 +711,7 @@ async function viewMessdiener(v, ME, { api }) {
 	const row = (s) => h('tr', {},
 		leadCell(s.last_name + ', ' + s.first_name, s.notes, editRoute(s)),
 		h('td', {}, s.birthdate ? formatDate(s.birthdate) : '–'),
-		h('td', {}, locNames(s)),
+		h('td', { style: WIDE }, locNames(s)),
 		h('td', {}, s.guardian_name || '–'),
 		h('td', {}, s.phone ? h('div', {}, h('a', { href: 'tel:' + s.phone.replace(/[^+\d]/g, '') }, s.phone)) : null,
 			s.email ? h('div', {}, h('a', { href: 'mailto:' + s.email }, s.email)) : null,

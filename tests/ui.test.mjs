@@ -67,6 +67,9 @@ function setup() {
 	const api = async path => {
 		if (path === '/locations') return [{ id: 4, name: 'Church A', active: true }, { id: 5, name: 'Church B', active: true }];
 		if (path.startsWith('/availability?')) return { period: { id: 2, status: 'open' }, persons, services: [service], cells: { 1: { 1: 'yes', 2: 'no' } } };
+		if (path === '/servers/options') return [...persons.slice(0, 1), { id: -9, first_name: 'D', last_name: 'Four', location_ids: [4], server: true }];
+		if (path === '/periods/2') return { id: 2, title: 'November', status: 'open' };
+		if (path === '/periods/2/invites') return persons.map(p => ({ id: p.id + 10, person_id: p.id, person_name: p.last_name }));
 		if (path === '/services/1') return service;
 		if (path.startsWith('/services?')) return [service, { ...service, id: 2, location_id: 5 }];
 		if (path === '/periods') return [{ id: 2, title: 'November' }];
@@ -98,15 +101,56 @@ test('Kirchort selector is provided through the sidebar, not the page header', a
 	assert.equal(view.children[0].attrs.actions.length, 1);
 });
 
-test('assignment suggestions show answers and can include people from other Kirchorte', async () => {
-	const { config, api, h, pickers } = setup();
+/** Rows of a choice list: [name, checked, disabled, texts of the last column] */
+const texts = n => typeof n === 'string' ? [n] : (n?.children || []).flatMap(texts);
+const choices = view => {
+	const tables = [];
+	const walk = n => { if (n?.tag === 'tbody' && find(n, x => x.attrs?.type === 'checkbox')) tables.push(n); (n?.children || []).forEach(walk); };
+	walk(view);
+	return tables.at(-1).children.map(tr => {
+		const box = find(tr, n => n.attrs?.type === 'checkbox');
+		return [texts(tr.children[0])[0], !!box.attrs.checked, !!box.attrs.disabled, texts(tr.children[2]).join('').trim()];
+	});
+};
+const allowExceptions = view => find(find(view, n => n.tag === 'check' && n.attrs.label === 'Allow exceptions'), n => n.tag === 'input');
+
+test('a service lists everybody, with the reason why someone does not fit', async () => {
+	const { config, api, h } = setup();
 	const view = h('div');
 	await config.routes['#/dienst'](view, me, { api });
-	assert.deepEqual(Array.from(pickers.at(-1).persons, p => p.picker_sublabel), ['Yes', 'No']);
-	const checkbox = find(view, n => n.tag === 'input' && n.attrs.type === 'checkbox');
-	checkbox.checked = true;
-	checkbox.attrs.onchange();
-	assert.deepEqual(Array.from(pickers.at(-1).persons, p => p.picker_sublabel), ['Yes', 'No', 'No answer']);
+	assert.deepEqual(choices(view), [
+		['One, A', false, false, 'Yes'],
+		['Four, D', false, true, 'Not invited'],
+		['Three, C', false, true, 'No answer Wrong church'],
+		['Two, B', false, true, 'No time'],
+	]);
+	const box = allowExceptions(view);
+	box.checked = true;
+	box.attrs.onchange();
+	// exceptions are possible, but only for invited people
+	assert.deepEqual(choices(view).map(c => c[2]), [false, true, false, false]);
+});
+
+test('the administration lists everybody with invitation and reasons', async () => {
+	const { config, api, h, location } = setup();
+	location.hash = '#/verwaltung';
+	const calls = [];
+	const view = h('div');
+	const one = async (path, opts) => {
+		if (opts) { calls.push([path, opts.method]); return { id: 99, person_id: -9, person_name: 'Four' }; }
+		return path.startsWith('/services?') ? [(await api('/services/1'))] : api(path);
+	};
+	await config.routes['#/verwaltung'](view, me, { api: one, coreApi: async () => [] });
+	assert.deepEqual(choices(view), [
+		['One, A', true, false, 'Invited Answered 1/1'],
+		['Three, C', true, false, 'Invited Answered 0/1Wrong church'],
+		['Two, B', true, false, 'Invited Answered 1/1No time'],
+		['Four, D', false, false, ''],
+	]);
+	const row = find(view, n => n.tag === 'tr' && texts(n)[0] === 'Four, D');
+	await find(row, n => n.attrs?.type === 'checkbox').attrs.onchange();
+	assert.deepEqual(calls, [['/periods/2/invites', 'POST']]);
+	assert.deepEqual(choices(view)[0], ['Four, D', true, false, 'Invited Answered 0/1']);
 });
 
 test('availability matrix keeps a horizontal table layout', async () => {
@@ -128,11 +172,12 @@ test('availability matrix keeps a horizontal table layout', async () => {
 	assert.ok(find(cell, n => n.attrs?.class === 'lr-actions'));
 });
 
-test('already assigned people are excluded from suggestions', async () => {
-	const { config, api, h, pickers, service } = setup();
+test('already assigned people are not offered again', async () => {
+	const { config, api, h, service } = setup();
 	service.assigned.push({ id: 9, person_id: 1, person_name: 'A', source: 'manual' });
-	await config.routes['#/dienst'](h('div'), me, { api });
-	assert.deepEqual(Array.from(pickers.at(-1).persons, p => p.id), [2]);
+	const view = h('div');
+	await config.routes['#/dienst'](view, me, { api });
+	assert.ok(!choices(view).some(c => c[0] === 'One, A'));
 });
 
 const button = (node, label) => find(node, n => n.tag === 'button' && n.children.includes(label));

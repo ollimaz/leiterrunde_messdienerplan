@@ -18,6 +18,9 @@ if (!interface_exists(\OCP\IUser::class)) {
 if (!interface_exists(\OCP\IRequest::class)) {
 	eval('namespace OCP; interface IRequest { public function getParams(): array; }');
 }
+if (!interface_exists(\OCP\IDBConnection::class)) {
+	eval('namespace OCP; interface IDBConnection { public function beginTransaction(); public function commit(); public function rollBack(); }');
+}
 if (!interface_exists(\Psr\Log\LoggerInterface::class)) {
 	eval('namespace Psr\\Log; interface LoggerInterface { public function error($message, array $context = []): void; }');
 }

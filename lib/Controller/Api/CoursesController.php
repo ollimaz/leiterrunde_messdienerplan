@@ -111,9 +111,7 @@ class CoursesController extends ApiController {
 					$this->stampMapper->delete($stamp);
 				}
 			} else {
-				$d = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
-				// One day of tolerance, because the server can be in another time zone.
-				if ($d === false || $d->format('Y-m-d') !== $date || $date < '1950-01-01' || $d > new \DateTimeImmutable('+1 day')) {
+				if (!Stamp::isValidDate($date)) {
 					throw new ApiException('Invalid date of the course', 422);
 				}
 				$new = $stamp ?? new Stamp();

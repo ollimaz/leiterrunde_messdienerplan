@@ -309,9 +309,47 @@ test('a new altar server needs a name and a Kirchort', async () => {
 test('cards and courses need the right for the list', async () => {
 	const { config, h, location } = setup();
 	const api = async () => { throw new Error('must not be called'); };
-	for (const route of ['#/messdiener/ausweis', '#/messdiener/kurse', '#/messdiener/kurs']) {
+	for (const route of ['#/messdiener/import', '#/messdiener/ausweis', '#/messdiener/kurse', '#/messdiener/kurs']) {
 		location.hash = route + '/1';
 		await config.routes[route](h('div'), me, { api });
 		assert.equal(location.hash, '#/plan');
 	}
+});
+
+test('import reads the list, leaves leaders out and asks for location and date', async () => {
+	const { config, h, location, toasts } = setup();
+	const sent = [];
+	const api = async (path, opts) => {
+		if (opts) { sent.push(JSON.parse(JSON.stringify(opts.json))); return { created: 1, stamps: 2 }; }
+		return { '/servers': [{ id: 7, first_name: 'Lena', last_name: 'Muster', birthdate: null, location_ids: [4] }], '/courses': { courses: [], stamps: [] },
+			'/locations': [{ id: 4, name: 'Church A', active: true }, { id: 5, name: 'Church B', active: true }] }[path];
+	};
+	const view = h('div');
+	const find = (node, ok, out = []) => { if (node && node.tag) { if (ok(node)) out.push(node); node.children.forEach(c => find(c, ok, out)); } return out; };
+	await config.routes['#/messdiener/import'](view, { caps: { 'messdiener.children': true } }, { api });
+	const paste = find(view, n => n.tag === 'textarea')[0];
+	paste.value = 'Liste 2026\n\nLeitung\tName\tVorname\tGeburtsdatum \tMailadresse\tAn Weihrauchschulung teilgenommen\n'
+		+ 'x\tChef\tCleo\t1.1.1999\t\tx\n\tBeispiel\tTom\t3.4.14\ttom@example.org\tJa\n\tMuster\tLena\t2015-04-01\t\t12.05.2024\n'
+		+ '\tProbe\tMia\t31.02.2015\tkaputt\tnein\n\tBeispiel\tTom\t03.04.2014\t\t\n\t\t\t\t\t\n';
+	paste.attrs.oninput();
+	const rows = () => find(view, n => n.tag === 'tr').slice(1);
+	assert.equal(rows().length, 5);
+	const boxes = rows().map(r => find(r, n => n.tag === 'input')[0].attrs);
+	assert.deepEqual(boxes.map(b => [b.checked, !!b.disabled]), [[false, false], [true, false], [true, false], [true, false], [false, true]]);
+	assert.match(JSON.stringify(rows()[3]), /not readable: 31.02.2015.*Check email: kaputt/);
+	const go = find(view, n => n.tag === 'button').at(-1).attrs.onclick;
+	await go();
+	assert.match(toasts.at(-1)[0], /location of Tom/);
+	find(view, n => n.tag === 'select')[0].attrs.onchange({ target: { value: '5' } });
+	await go();
+	assert.match(toasts.at(-1)[0], /date of the course “Weihrauchschulung”/);
+	find(view, n => n.tag === 'input' && n.attrs.type === 'date')[0].attrs.onchange({ target: { value: '2025-06-07' } });
+	await go();
+	const empty = { phone: null, guardian_name: null, notes: null, location_ids: [5] };
+	assert.deepEqual(sent, [{ courses: [{ name: 'Weihrauchschulung' }], children: [
+		{ first_name: 'Tom', last_name: 'Beispiel', birthdate: '2014-04-03', email: 'tom@example.org', ...empty, stamps: [[0, '2025-06-07']] },
+		{ id: 7, stamps: [[0, '2024-05-12']] },
+		{ first_name: 'Mia', last_name: 'Probe', birthdate: null, email: null, ...empty, stamps: [] },
+	] }]);
+	assert.equal(location.hash, '#/messdiener');
 });

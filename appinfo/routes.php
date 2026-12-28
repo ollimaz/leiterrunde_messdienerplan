@@ -20,6 +20,7 @@ return [
 		['name' => 'Api\\Servers#create', 'url' => '/api/servers', 'verb' => 'POST'],
 		['name' => 'Api\\Servers#update', 'url' => '/api/servers/{id}', 'verb' => 'PUT'],
 		['name' => 'Api\\Servers#destroy', 'url' => '/api/servers/{id}', 'verb' => 'DELETE'],
+		['name' => 'Api\\Servers#import', 'url' => '/api/servers/import', 'verb' => 'POST'],
 		['name' => 'Api\\Courses#index', 'url' => '/api/courses', 'verb' => 'GET'],
 		['name' => 'Api\\Courses#create', 'url' => '/api/courses', 'verb' => 'POST'],
 		['name' => 'Api\\Courses#update', 'url' => '/api/courses/{id}', 'verb' => 'PUT'],

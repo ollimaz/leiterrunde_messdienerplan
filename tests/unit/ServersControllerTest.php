@@ -16,14 +16,18 @@ use OCA\Leiterrunde\Service\PermissionService;
 use OCA\LeiterrundeMessdienerplan\Controller\Api\ServersController;
 use OCA\LeiterrundeMessdienerplan\Db\AssignmentMapper;
 use OCA\LeiterrundeMessdienerplan\Db\AvailabilityMapper;
+use OCA\LeiterrundeMessdienerplan\Db\Course;
+use OCA\LeiterrundeMessdienerplan\Db\CourseMapper;
 use OCA\LeiterrundeMessdienerplan\Db\InviteMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Location;
 use OCA\LeiterrundeMessdienerplan\Db\LocationMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Server;
 use OCA\LeiterrundeMessdienerplan\Db\ServerMapper;
+use OCA\LeiterrundeMessdienerplan\Db\Stamp;
 use OCA\LeiterrundeMessdienerplan\Db\StampMapper;
 use OCA\LeiterrundeMessdienerplan\Service\ParticipantService;
 use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\IDBConnection;
 use OCP\IRequest;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -84,6 +88,27 @@ class ServersControllerTest extends TestCase {
 		$stamps->method('deleteForServer')->willReturnCallback(function (int $id): void {
 			$this->removed[] = 'stamps ' . $id;
 		});
+		$stamps->method('findOne')->willReturnCallback(static fn (int $server, int $course) => $server === 7 && $course === 3 ? new Stamp() : null);
+		$stamps->method('insert')->willReturnCallback(function (Stamp $s): Stamp {
+			$this->writes[] = 'stamp ' . $s->getServerId() . ' ' . $s->getCourseId() . ' ' . $s->getStampDate();
+			return $s;
+		});
+		$courses = $this->createMock(CourseMapper::class);
+		$incense = new Course();
+		$incense->setId(3);
+		$incense->setName('Weihrauch');
+		$courses->method('findAll')->willReturn([$incense]);
+		$courses->method('insert')->willReturnCallback(function (Course $c): Course {
+			$this->writes[] = 'course ' . $c->getName();
+			$c->setId(4);
+			return $c;
+		});
+		$db = $this->createMock(IDBConnection::class);
+		foreach (['beginTransaction', 'commit', 'rollBack'] as $op) {
+			$db->method($op)->willReturnCallback(function () use ($op): void {
+				$this->writes[] = $op;
+			});
+		}
 		$audit = $this->createMock(AuditService::class);
 		$audit->method('diff')->willReturnCallback(function (string $type, int $id, ?array $before, array $after): void {
 			$this->audited[] = [$type, $before, $after];
@@ -92,7 +117,7 @@ class ServersControllerTest extends TestCase {
 		$request->method('getParams')->willReturn($params);
 		return new ServersController(
 			$request, $this->createStub(LoggerInterface::class), $perm, $mapper, $locations, ...$cleaned,
-			...[$stamps, new ParticipantService($this->createStub(PersonMapper::class), $mapper), $audit],
+			...[$stamps, $courses, $db, new ParticipantService($this->createStub(PersonMapper::class), $mapper), $audit],
 		);
 	}
 
@@ -155,5 +180,35 @@ class ServersControllerTest extends TestCase {
 		$p = new ParticipantService($this->createStub(PersonMapper::class), $mapper);
 		$this->assertSame('Lena M.', $p->name(-7, true));
 		$this->assertSame('Muster, Lena', $p->name(-7));
+	}
+
+	public function testImportsChildrenWithStamps(): void {
+		$tom = ['first_name' => 'Tom', 'last_name' => 'Beispiel', 'birthdate' => null, 'location_ids' => [3], 'stamps' => [[0, '2025-01-01'], [1, '2025-02-02']]];
+		$r = $this->controller()->import([$tom, ['id' => 7, 'stamps' => [[0, '2025-01-01'], [1, '2025-01-01']]]], [['name' => 'weihrauch'], ['name' => 'Lektoren']]);
+		$this->assertSame(['created' => 1, 'stamps' => 3], $r->getData());
+		// Lena has the first stamp already, it keeps its date
+		$this->assertSame(['beginTransaction', 'course Lektoren', 'insert', 'stamp 8 3 2025-01-01', 'stamp 8 4 2025-02-02', 'stamp 7 4 2025-01-01', 'commit'], $this->writes);
+		$this->assertStringNotContainsString('Tom', json_encode($this->audited));
+	}
+
+	public function testImportIsAllOrNothing(): void {
+		$tom = ['first_name' => 'Tom', 'last_name' => 'Beispiel', 'location_ids' => [3]];
+		$cases = [
+			[[$tom, ['last_name' => 'Ohne', 'location_ids' => [3]]], 422],
+			[[$tom, ['first_name' => 'Ohne', 'last_name' => 'Ort']], 422],
+			[[$tom, $tom], 422],
+			[[$tom, ['id' => 99]], 404],
+			[[$tom, ['id' => 7, 'stamps' => [[5, '2025-01-01']]]], 422],
+			[[$tom, ['id' => 7, 'stamps' => [[0, '2999-01-01']]]], 422],
+		];
+		foreach ($cases as [$children, $status]) {
+			$this->assertSame($status, $this->controller()->import($children, [['name' => 'Weihrauch']])->getStatus());
+			$this->assertSame('rollBack', end($this->writes));
+			$this->assertNotContains('commit', $this->writes);
+		}
+		$this->assertSame(422, $this->controller()->import([])->getStatus());
+		$this->assertSame(422, $this->controller()->import(array_fill(0, 501, $tom))->getStatus());
+		$this->assertSame([], $this->writes);
+		$this->assertSame(403, $this->controller([])->import([$tom])->getStatus());
 	}
 }

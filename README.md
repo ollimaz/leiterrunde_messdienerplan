@@ -11,6 +11,7 @@
 ## Was die App kann
 
 - **Messdiener je Kirchort:** eine eigene Liste für Kinder ohne Nextcloud-Konto, mit Kontakt der Eltern.
+- **Import:** bestehende Excel- oder CSV-Listen mit Vorschau übernehmen.
 - **Messdienerausweis:** zum Ausdrucken, mit einem Stempel für jeden besuchten Kurs.
 - **Dienste planen:** Zeiträume anlegen und Gottesdienste eintragen, einzeln oder als Serie (wöchentlich, alle zwei Wochen, monatlich).
 - **Verfügbarkeit abfragen:** Alle Eingeladenen geben für jeden Termin an, ob sie können. Dafür genügt ein Nextcloud-Konto, das einer Person zugeordnet ist.

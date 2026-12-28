@@ -755,6 +755,7 @@ async function viewMessdiener(v, ME, { api }) {
 				if (!shown.length) { toast(_t('No altar servers found.')); return; }
 				printCards(shown, locs, () => api('/courses'));
 			} }, _t('Print cards')),
+			h('button', { class: 'lr-btn secondary', onclick: () => { location.hash = '#/messdiener/import'; } }, _t('Import list')),
 			h('button', { class: 'lr-btn', onclick: () => { location.hash = '#/messdiener/neu'; } }, _t('New altar server'))] }),
 		tabs, h('div', { class: 'lr-search' }, search, status), list);
 	render();
@@ -1012,6 +1013,261 @@ async function viewKurs(v, ME, { api }) {
 		lv.el);
 }
 
+/* ---- Import of an Excel list: read in the browser, nothing is saved before the preview is confirmed ---- */
+const IMPORT_COLUMNS = {
+	last_name: ['name', 'nachname', 'familienname'], first_name: ['vorname', 'rufname'],
+	birthdate: ['geburtsdatum', 'geburtstag', 'gebdatum'], email: ['mailadresse', 'email', 'emailadresse', 'mail'],
+	phone: ['telefon', 'telefonnummer', 'handy', 'handynummer', 'mobil'], guardian_name: ['eltern', 'erziehungsberechtigte'],
+	notes: ['notiz', 'notizen', 'bemerkung', 'bemerkungen'], leader: ['leitung', 'leiter', 'leiterin'],
+};
+const YES = /^(x|ja|j|yes|y|1|true|wahr|ok|teilgenommen|[✓✔✅☑])$/i;
+const NO = /^(|nein|n|no|0|false|falsch|[-–—])$/i;
+const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z][a-z0-9-]*$/i;
+const headerKey = (s) => s.toLowerCase().replace(/[^a-zäöüß]/g, '');
+
+/** Text or Excel day number as YYYY-MM-DD, or null. */
+function importDate(value) {
+	const text = String(value).trim();
+	const iso = (y, m, d) => {
+		const date = new Date(Date.UTC(y, m - 1, d));
+		return date.getUTCMonth() === m - 1 && date.getUTCDate() === d && y > 1899 ? date.toISOString().slice(0, 10) : null;
+	};
+	if (/^\d{5}(\.\d+)?$/.test(text)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(+text) * 864e5).toISOString().slice(0, 10);
+	let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(text);
+	if (m) return iso(+m[1], +m[2], +m[3]);
+	m = /^(\d{1,2})[./]\s*(\d{1,2})[./]\s*(\d{4}|\d{2})$/.exec(text);
+	if (!m) return null;
+	const year = m[3].length === 4 ? +m[3] : +m[3] + (2000 + +m[3] > new Date().getFullYear() ? 1900 : 2000);
+	return iso(year, +m[2], +m[1]);
+}
+
+/** Rows of a CSV file or of cells copied from Excel. */
+function parseDelimited(text) {
+	text = text.replace(/^\uFEFF/, '');
+	const first = text.split('\n', 1)[0];
+	const sep = ['\t', ';', ','].find(c => first.includes(c)) || '\t';
+	const rows = [[]];
+	let cell = '', quoted = false;
+	const endCell = () => { rows.at(-1).push(cell.trim()); cell = ''; };
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (quoted) {
+			if (c !== '"') cell += c;
+			else if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+		} else if (c === '"' && cell === '') quoted = true;
+		else if (c === sep) endCell();
+		else if (c === '\n') { endCell(); rows.push([]); } else if (c !== '\r') cell += c;
+	}
+	endCell();
+	return rows;
+}
+
+/** Sheets of an .xlsx file as [{ name, rows }]. An .xlsx file is a ZIP archive of XML files. */
+async function readXlsx(buffer) {
+	const view = new DataView(buffer), bytes = new Uint8Array(buffer), files = new Map();
+	let end = buffer.byteLength - 22;
+	while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
+	if (end < 0) throw new Error('no ZIP archive');
+	for (let i = 0, at = view.getUint32(end + 16, true); i < view.getUint16(end + 10, true); i++) {
+		const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + view.getUint16(at + 28, true)));
+		files.set(name, { method: view.getUint16(at + 10, true), size: view.getUint32(at + 20, true), at: view.getUint32(at + 42, true) });
+		at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+	}
+	const xml = async (name) => {
+		const f = files.get(name);
+		if (!f) return null;
+		const start = f.at + 30 + view.getUint16(f.at + 26, true) + view.getUint16(f.at + 28, true);
+		let stream = new Blob([bytes.subarray(start, start + f.size)]).stream();
+		if (f.method === 8) stream = stream.pipeThrough(new DecompressionStream('deflate-raw'));
+		return new DOMParser().parseFromString(await new Response(stream).text(), 'application/xml');
+	};
+	const all = (node, tag) => node ? [...node.getElementsByTagNameNS('*', tag)] : [];
+	const textOf = (node) => all(node, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join('');
+	const [book, rels, strings] = await Promise.all([xml('xl/workbook.xml'), xml('xl/_rels/workbook.xml.rels'), xml('xl/sharedStrings.xml')]);
+	const shared = all(strings, 'si').map(textOf);
+	const offset = ['1', 'true'].includes(all(book, 'workbookPr')[0]?.getAttribute('date1904')) ? 1462 : 0;
+	const targets = new Map(all(rels, 'Relationship').map(r => [r.getAttribute('Id'), r.getAttribute('Target')]));
+	const read = (c) => {
+		const type = c.getAttribute('t'), value = all(c, 'v')[0]?.textContent ?? '';
+		if (type === 's') return shared[+value] ?? '';
+		if (type === 'inlineStr') return textOf(c);
+		return type === null || type === 'n' ? (offset && /^\d{5}/.test(value) ? String(+value + offset) : value) : value;
+	};
+	const sheets = [];
+	for (const s of all(book, 'sheet')) {
+		const target = targets.get([...s.attributes].find(a => a.localName === 'id' && a.prefix)?.value) || '';
+		const doc = await xml(target.startsWith('/') ? target.slice(1) : 'xl/' + target);
+		sheets.push({ name: s.getAttribute('name'), rows: all(doc, 'row').map(r => {
+			const cells = [];
+			for (const c of all(r, 'c')) {
+				const letters = /^[A-Z]+/.exec(c.getAttribute('r') || '')?.[0];
+				cells[letters ? [...letters].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0) - 1 : cells.length] = read(c).trim();
+			}
+			return Array.from(cells, x => x ?? '');
+		}) });
+	}
+	return sheets;
+}
+
+async function readImportFile(file) {
+	const buffer = await file.arrayBuffer();
+	if (new Uint8Array(buffer)[0] === 0x50 && new Uint8Array(buffer)[1] === 0x4b) return readXlsx(buffer);
+	if (!/\.(csv|txt|tsv)$/i.test(file.name)) throw new Error('unknown type');
+	let text;
+	try { text = new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
+	catch { text = new TextDecoder('windows-1252').decode(buffer); } // Excel's usual CSV
+	return [{ name: file.name, rows: parseDelimited(text) }];
+}
+
+/**
+ * Finds the columns and children in the rows of a sheet; null without the columns Name and Vorname.
+ * Other columns with a content can be courses ("An Weihrauchschulung teilgenommen").
+ */
+function readImportRows(rows, servers) {
+	const columnOf = (cells) => {
+		const keys = cells.map(headerKey);
+		return Object.fromEntries(Object.entries(IMPORT_COLUMNS).map(([k, names]) => [k, keys.findIndex(x => names.includes(x))]));
+	};
+	const head = rows.findIndex((r, i) => i < 30 && (c => c.last_name >= 0 && c.first_name >= 0)(columnOf(r)));
+	if (head < 0) return null;
+	const col = columnOf(rows[head]);
+	const body = rows.slice(head + 1);
+	const used = Object.values(col);
+	const courses = rows[head].map((title, i) => ({ title: title.replace(/\s+/g, ' ').trim(), i }))
+		.filter(c => c.title && !used.includes(c.i) && body.some(r => r[c.i]))
+		.map(c => ({ ...c, name: c.title.replace(/^(an|am)\s+/i, '').replace(/\s*\b(teilgenommen|teilnahme)\b.*$/i, '').trim() || c.title,
+			likely: /teilgenommen|teilnahme|schulung|kurs/i.test(c.title) }));
+	const same = (a, b) => a.first_name.toLowerCase() === b.first_name.toLowerCase() && a.last_name.toLowerCase() === b.last_name.toLowerCase();
+	const children = [];
+	for (const r of body) {
+		const text = (k) => (col[k] >= 0 && r[col[k]]) || '';
+		if (!text('first_name') && !text('last_name')) continue;
+		const c = { first_name: text('first_name'), last_name: text('last_name'), birthdate: null, email: null,
+			phone: text('phone') || null, guardian_name: text('guardian_name') || null, notes: text('notes') || null,
+			hints: [], on: true, blocked: false, location: '' };
+		if (!c.first_name || !c.last_name) { c.hints.push(_t('Name incomplete')); c.blocked = true; }
+		if (text('birthdate')) {
+			const date = importDate(text('birthdate'));
+			if (date && date <= today()) c.birthdate = date; else c.hints.push(_t('Date of birth not readable: {value}', { value: text('birthdate') }));
+		}
+		if (text('email')) {
+			const mails = text('email').split(/[\s,;]+/).filter(Boolean);
+			c.email = mails.find(m => EMAIL.test(m)) || null;
+			if (!c.email || mails.length > 1) c.hints.push(_t('Check email: {value}', { value: text('email') }));
+		}
+		c.stamps = Object.fromEntries(courses.map(({ i }) => {
+			const value = r[i] || '', date = importDate(value);
+			const valid = date && date >= '1950-01-01' && date <= today() ? date : null;
+			return [i, { on: !!valid || YES.test(value), date: valid, unclear: valid || YES.test(value) || NO.test(value) ? '' : value }];
+		}));
+		const twins = servers.filter(s => same(s, c));
+		const known = twins.find(s => s.birthdate === c.birthdate) || twins.find(s => !s.birthdate || !c.birthdate);
+		if (known) { c.id = known.id; c.hints.push(_t('Already in the list, only gets stamps')); }
+		if (children.some(o => same(o, c) && (o.birthdate === c.birthdate || (known && o.id === known.id)))) { c.hints.push(_t('Twice in the file')); c.blocked = true; }
+		if (YES.test(text('leader')) || /^leit(ung|er|erin)$/i.test(text('leader'))) { c.hints.push(_t('Leader')); c.on = false; }
+		if (c.blocked) c.on = false;
+		children.push(c);
+	}
+	return { courses, children };
+}
+
+async function viewImport(v, ME, { api }) {
+	if (!ME.caps['messdiener.children']) { location.hash = '#/plan'; return; }
+	const [servers, allLocs, { courses }] = await Promise.all([api('/servers'), api('/locations'), api('/courses')]);
+	const locs = allLocs.filter(l => l.active);
+	const preview = h('div', {});
+	const locOptions = (value) => [h('option', { value: '' }, _t('Please choose')), ...locs.map(l => h('option', { value: l.id, selected: String(l.id) === value }, l.name))];
+
+	const showSheet = (rows) => {
+		const data = readImportRows(rows, servers);
+		if (!data) { put(preview, emptyState(_t('The columns “Name” and “Vorname” were not found.'))); return; }
+		const { children } = data;
+		if (!children.length) { put(preview, emptyState(_t('No altar servers found.'))); return; }
+		const preset = locs.length === 1 ? String(locs[0].id) : locs.some(l => String(l.id) === selectedLocation) ? selectedLocation : '';
+		for (const c of children) c.location = preset;
+		// use: '' = leave out, 'new', or the id of a course
+		const cols = data.courses.map(c => ({ ...c, date: '', use: c.likely ? String(courses.find(x => x.name.toLowerCase() === c.name.toLowerCase())?.id ?? 'new') : '' }));
+		const table = h('div', {}), button = h('button', { class: 'lr-btn' });
+		const chosen = () => children.filter(c => c.on);
+		const count = () => put(button, _t('Import {n} altar servers', { n: chosen().length }));
+		const draw = () => {
+			const shown = cols.filter(c => c.use);
+			put(table, h('table', { class: 'lr-table' },
+				h('thead', {}, h('tr', {}, ...[_t('Name'), _t('Date of birth'), _t('Email'), _t('Location'), ...shown.map(c => c.name), _t('Note')].map(x => h('th', {}, x)))),
+				h('tbody', {}, ...children.map(c => h('tr', { style: c.on ? null : 'color:var(--color-text-maxcontrast)' },
+					h('td', {}, checkField(c.last_name + ', ' + c.first_name, h('input', { type: 'checkbox', checked: c.on, disabled: c.blocked, onchange: (e) => { c.on = e.target.checked; count(); } }))),
+					h('td', {}, c.birthdate ? formatDate(c.birthdate) : '–'),
+					h('td', { style: 'white-space:normal;min-width:170px;overflow-wrap:anywhere' }, c.email || '–'),
+					h('td', {}, c.id ? placeNames(allLocs)(servers.find(s => s.id === c.id))
+						: h('select', { 'aria-label': _t('Location') + ': ' + c.first_name + ' ' + c.last_name, onchange: (e) => { c.location = e.target.value; } }, ...locOptions(c.location))),
+					...shown.map(({ i, name }) => h('td', { style: 'white-space:normal' }, checkField(c.stamps[i].date ? formatDate(c.stamps[i].date) : c.stamps[i].unclear,
+						h('input', { type: 'checkbox', checked: c.stamps[i].on, 'aria-label': name + ': ' + c.first_name + ' ' + c.last_name, onchange: (e) => { c.stamps[i].on = e.target.checked; } })))),
+					h('td', { style: WIDE }, ...c.hints.map(x => h('span', { class: 'lr-badge missing', style: 'margin:0 6px 4px 0;white-space:normal' }, x))))))));
+			count();
+		};
+		button.addEventListener('click', async () => {
+			const list = chosen(), used = cols.filter(c => c.use);
+			if (!list.length) { toast(_t('Nobody is ticked.')); return; }
+			const lost = list.find(c => !c.id && !c.location);
+			if (lost) { toast(_t('Choose the location of {name}.', { name: lost.first_name + ' ' + lost.last_name })); return; }
+			const undated = used.find(c => !c.date && list.some(x => x.stamps[c.i].on && !x.stamps[c.i].date));
+			if (undated) { toast(_t('Choose the date of the course “{name}”.', { name: undated.name })); return; }
+			button.disabled = true;
+			try {
+				const r = await api('/servers/import', { method: 'POST', json: {
+					courses: used.map(c => c.use === 'new' ? { name: c.name } : { id: +c.use }),
+					children: list.map(c => ({
+						...(c.id ? { id: c.id } : { first_name: c.first_name, last_name: c.last_name, birthdate: c.birthdate, email: c.email, phone: c.phone,
+							guardian_name: c.guardian_name, notes: c.notes, location_ids: [+c.location] }),
+						stamps: used.map((x, n) => [n, c.stamps[x.i]]).filter(([, s]) => s.on).map(([n, s]) => [n, s.date || used[n].date]),
+					})),
+				} });
+				toast(_t('{n} altar servers and {m} stamps imported', { n: r.created, m: r.stamps }), false);
+				location.hash = '#/messdiener';
+			} catch (e) { toast(e.message); button.disabled = false; }
+		});
+		const all = h('select', { onchange: (e) => { for (const c of children) c.location = e.target.value; draw(); } }, ...locOptions(preset));
+		put(preview,
+			h('h2', { class: 'lr-section' }, _t('2. Check')),
+			h('div', { class: 'lr-form lr-formgrid' },
+				field(_t('Location for all'), all, 4, _t('You can change it for each child in the table.')),
+				...cols.flatMap(c => [
+					field(_t('Column “{name}”', { name: c.title }), h('select', { onchange: (e) => { c.use = e.target.value; draw(); } },
+						h('option', { value: '', selected: !c.use }, _t('Leave out')),
+						h('option', { value: 'new', selected: c.use === 'new' }, _t('New course “{name}”', { name: c.name })),
+						...courses.map(x => h('option', { value: x.id, selected: String(x.id) === c.use }, _t('Course') + ': ' + x.name))), 4),
+					field(_t('Date of the course'), h('input', { type: 'date', max: today(), 'aria-label': _t('Date of the course') + ': ' + c.name, onchange: (e) => { c.date = e.target.value; } }), 4),
+					h('div', { class: 'col-4' }),
+				])),
+			table, h('div', { style: 'margin-top:16px' }, button));
+		draw();
+	};
+	const showSheets = (sheets) => {
+		const filled = sheets.filter(s => s.rows.some(r => r.some(Boolean)));
+		put(sheetBox, filled.length > 1 ? field(_t('Sheet'), h('select', { onchange: (e) => showSheet(filled[+e.target.value].rows) },
+			...filled.map((s, i) => h('option', { value: i }, s.name))), 4) : null);
+		showSheet(filled[0]?.rows || []);
+	};
+	const sheetBox = h('div', {});
+	const file = h('input', { type: 'file', accept: '.xlsx,.csv,.tsv,.txt', onchange: async () => {
+		if (!file.files[0]) return;
+		put(sheetBox); put(preview);
+		if (file.files[0].size > 5e6) { toast(_t('The file is too big.')); return; }
+		try { showSheets(await readImportFile(file.files[0])); }
+		catch { toast(_t('The file could not be read. Please save it in Excel as .xlsx without a password.')); }
+	} });
+	const paste = h('textarea', { rows: 3, placeholder: 'Name\tVorname\t…', oninput: () => { if (paste.value.trim()) showSheets([{ name: '', rows: parseDelimited(paste.value) }]); } });
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: _t('Import altar servers'),
+		lede: _t('Nothing is saved until you have checked the preview. The file itself is not uploaded.') }),
+		backLink('#/messdiener', _t('Back to the list')),
+		locs.length ? h('div', {},
+			h('h2', { class: 'lr-section' }, _t('1. Choose the list')),
+			h('div', { class: 'lr-form lr-formgrid' },
+				field(_t('Excel or CSV file'), file, 6, _t('The first row needs the headings, at least Name and Vorname.')),
+				field(_t('Or paste the cells from Excel'), paste, 6)),
+			sheetBox, preview) : emptyState(_t('Create a location first.')));
+}
+
 /* ---- Locations (Kirchorte) ---- */
 async function viewOrte(v, ME, { api }) {
 	await managePage(v, ME, api, '#/verwaltung/orte', async (body, _period, reload) => {
@@ -1127,6 +1383,7 @@ mountApp({
 		'#/messdiener/ausweis': viewAusweis,
 		'#/messdiener/kurse': viewKurse,
 		'#/messdiener/kurs': viewKurs,
+		'#/messdiener/import': viewImport,
 		'#/messdiener/neu': viewMessdienerNeu,
 		'#/messdiener/bearbeiten': viewMessdienerBearbeiten,
 		'#/verwaltung/orte': viewOrte,

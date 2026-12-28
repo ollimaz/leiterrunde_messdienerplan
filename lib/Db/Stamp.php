@@ -29,6 +29,12 @@ class Stamp extends BaseEntity {
 	protected string $stampDate = '';
 	protected int $createdAt = 0;
 
+	/** One day of tolerance, because the server can be in another time zone. */
+	public static function isValidDate(string $date): bool {
+		$d = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+		return $d !== false && $d->format('Y-m-d') === $date && $date >= '1950-01-01' && $d <= new \DateTimeImmutable('+1 day');
+	}
+
 	public function __construct() {
 		$this->addType('serverId', 'integer');
 		$this->addType('courseId', 'integer');

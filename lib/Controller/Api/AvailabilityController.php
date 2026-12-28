@@ -11,7 +11,6 @@ namespace OCA\LeiterrundeMessdienerplan\Controller\Api;
 
 use OCA\Leiterrunde\AppInfo\Application;
 use OCA\Leiterrunde\Controller\Api\ApiController;
-use OCA\Leiterrunde\Db\PersonMapper;
 use OCA\Leiterrunde\Exception\ApiException;
 use OCA\Leiterrunde\Exception\ForbiddenException;
 use OCA\Leiterrunde\Service\AuditService;
@@ -25,6 +24,7 @@ use OCA\LeiterrundeMessdienerplan\Db\Period;
 use OCA\LeiterrundeMessdienerplan\Db\PeriodMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Service;
 use OCA\LeiterrundeMessdienerplan\Db\ServiceMapper;
+use OCA\LeiterrundeMessdienerplan\Service\ParticipantService;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -43,7 +43,7 @@ class AvailabilityController extends ApiController {
 		private AvailabilityMapper $availMapper,
 		private AssignmentMapper $assignMapper,
 		private LocationMapper $locationMapper,
-		private PersonMapper $personMapper,
+		private ParticipantService $participants,
 		private AuditService $audit,
 	) {
 		parent::__construct(Application::APP_ID, $request, $logger);
@@ -70,16 +70,14 @@ class AvailabilityController extends ApiController {
 			foreach ($this->inviteMapper->findForPeriod($period_id) as $i) {
 				$pid = $i->getPersonId();
 				try {
-					$p = $this->personMapper->find($pid);
-					$values = json_decode($p->getCustomFields() ?? '{}', true) ?: [];
-					$persons[] = ['id' => $pid, 'name' => $p->getLastName() . ', ' . $p->getFirstName(),
-						'first_name' => $p->getFirstName(), 'last_name' => $p->getLastName(),
-						'default_location_id' => $values['messdiener_location'] ?? null];
+					$p = $this->participants->find($pid);
+					$persons[] = ['id' => $pid, 'name' => $p['last_name'] . ', ' . $p['first_name'],
+						'first_name' => $p['first_name'], 'last_name' => $p['last_name'], 'location_ids' => $p['location_ids']];
 				} catch (DoesNotExistException) {
 					// Invite of a deleted person: keep it visible as a stub row so
 					// managers can still see and remove it.
-					$persons[] = ['id' => $pid, 'name' => '#' . $pid,
-						'first_name' => '', 'last_name' => '', 'default_location_id' => null];
+					$persons[] = ['id' => $pid, 'name' => '#' . abs($pid),
+						'first_name' => '', 'last_name' => '', 'location_ids' => []];
 				}
 			}
 			$locations = [];
@@ -168,15 +166,6 @@ class AvailabilityController extends ApiController {
 			}
 			return $this->applyState($service_id, $person_id, $state, $this->perm->requireLoggedIn()->getUID());
 		});
-	}
-
-	private function personName(int $personId): string {
-		try {
-			$p = $this->personMapper->find($personId);
-			return $p->getLastName() . ', ' . $p->getFirstName();
-		} catch (\Throwable) {
-			return '#' . $personId;
-		}
 	}
 
 	private function assertSelfService(Service $service, int $personId): void {

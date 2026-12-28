@@ -69,4 +69,11 @@ class AssignmentMapper extends QBMapper {
 			->andWhere($qb->expr()->eq('source', $qb->createNamedParameter(Assignment::SOURCE_AUTO)));
 		$qb->executeStatement();
 	}
+
+	public function deleteForPerson(int $personId): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete($this->getTableName())
+			->where($qb->expr()->eq('person_id', $qb->createNamedParameter($personId, IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
 }

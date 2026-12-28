@@ -2,6 +2,14 @@
 
 What is new for the people using this app. Older versions: https://github.com/ollimaz/leiterrunde_messdienerplan/releases
 
+## 0.0.11 – 2026-12-28
+
+### Added
+
+- **List of altar servers per location:** Under “Administration”, “Altar servers” you can enter children without a Nextcloud account, with their parents, phone and email. A child can belong to several locations.
+- **Part of the duty plan:** The children can be invited and assigned like everybody else. You enter their answers under “Availability”. You can also invite only the altar servers of one location.
+- **Privacy:** At first only Leiterrunde admins see the list with the contact details. You can change this under “Roles & permissions”. Those who manage the plan see names and locations. Other roles, for example treasurers, only see the first name and the first letter of the last name of the children.
+
 ## 0.0.10 – 2026-12-25
 
 ### Changed

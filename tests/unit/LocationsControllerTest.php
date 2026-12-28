@@ -15,6 +15,8 @@ use OCA\Leiterrunde\Service\PermissionService;
 use OCA\LeiterrundeMessdienerplan\Controller\Api\LocationsController;
 use OCA\LeiterrundeMessdienerplan\Db\Location;
 use OCA\LeiterrundeMessdienerplan\Db\LocationMapper;
+use OCA\LeiterrundeMessdienerplan\Db\Server;
+use OCA\LeiterrundeMessdienerplan\Db\ServerMapper;
 use OCA\LeiterrundeMessdienerplan\Db\ServiceMapper;
 use OCP\IRequest;
 use PHPUnit\Framework\TestCase;
@@ -24,7 +26,7 @@ class LocationsControllerTest extends TestCase {
 	/** @var string[] write operations that reached the database layer */
 	private array $writes = [];
 
-	private function controller(bool $allowed = true, array $params = [], int $services = 0): LocationsController {
+	private function controller(bool $allowed = true, array $params = [], int $services = 0, array $servers = []): LocationsController {
 		$this->writes = [];
 		$perm = $this->createMock(PermissionService::class);
 		$perm->expects($this->once())->method('require')->with('messdiener.manage')->willReturnCallback(static function () use ($allowed): void {
@@ -51,7 +53,9 @@ class LocationsControllerTest extends TestCase {
 		$request->method('getParams')->willReturn($params);
 		$serviceMapper = $this->createStub(ServiceMapper::class);
 		$serviceMapper->method('countForLocation')->willReturn($services);
-		return new LocationsController($request, $this->createStub(LoggerInterface::class), $perm, $mapper, $serviceMapper, $this->createStub(AuditService::class));
+		$serverMapper = $this->createStub(ServerMapper::class);
+		$serverMapper->method('findAll')->willReturn($servers);
+		return new LocationsController($request, $this->createStub(LoggerInterface::class), $perm, $mapper, $serviceMapper, $serverMapper, $this->createStub(AuditService::class));
 	}
 
 	public function testManagerCreatesUpdatesAndDeletesLocation(): void {
@@ -86,6 +90,13 @@ class LocationsControllerTest extends TestCase {
 
 	public function testKeepsLocationThatIsUsedByServices(): void {
 		$this->assertSame(422, $this->controller(true, [], 2)->destroy(4)->getStatus());
+		$this->assertSame([], $this->writes);
+	}
+
+	public function testKeepsLocationWithAltarServers(): void {
+		$s = new Server();
+		$s->setLocationIds('[4]');
+		$this->assertSame(422, $this->controller(true, [], 0, [$s])->destroy(4)->getStatus());
 		$this->assertSame([], $this->writes);
 	}
 }

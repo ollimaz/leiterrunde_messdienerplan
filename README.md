@@ -10,6 +10,7 @@
 
 ## Was die App kann
 
+- **Messdiener je Kirchort:** eine eigene Liste für Kinder ohne Nextcloud-Konto, mit Kontakt der Eltern.
 - **Dienste planen:** Zeiträume anlegen und Gottesdienste eintragen, einzeln oder als Serie (wöchentlich, alle zwei Wochen, monatlich).
 - **Verfügbarkeit abfragen:** Alle Eingeladenen geben für jeden Termin an, ob sie können. Dafür genügt ein Nextcloud-Konto, das einer Person zugeordnet ist.
 - **Fair einteilen:** Beim Schließen der Abfrage verteilt die App die Dienste. Sie nimmt nur, wer zugesagt hat, teilt niemanden zweimal am selben Tag ein und füllt schwierige Termine zuerst. Was ihr von Hand eingeteilt habt, bleibt.
@@ -65,6 +66,7 @@ occ app:enable leiterrunde_messdienerplan
 
 - `messdiener.read`: see the plan and your own duties (default: every Leiterrunde role)
 - `messdiener.manage`: manage locations, periods, services, invitations and the availability of others, run the assignment, see statistics (default: leaders and administrators)
+- `messdiener.children`: see and edit the list of altar servers with the contact details of their parents (default: administrators)
 
 Answering a poll needs no Leiterrunde role. Any signed-in user whose person record is invited to an open period can answer.
 

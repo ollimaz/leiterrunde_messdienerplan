@@ -9,7 +9,6 @@ declare(strict_types=1);
 
 namespace OCA\LeiterrundeMessdienerplan\Service;
 
-use OCA\Leiterrunde\Db\PersonMapper;
 use OCA\LeiterrundeMessdienerplan\Db\AssignmentMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Availability;
 use OCA\LeiterrundeMessdienerplan\Db\AvailabilityMapper;
@@ -25,7 +24,7 @@ class StatsService {
 		private AvailabilityMapper $availMapper,
 		private AssignmentMapper $assignMapper,
 		private LocationMapper $locationMapper,
-		private PersonMapper $personMapper,
+		private ParticipantService $participants,
 	) {
 	}
 
@@ -42,12 +41,7 @@ class StatsService {
 		}
 		$names = [];
 		foreach ($invites as $i) {
-			try {
-				$p = $this->personMapper->find($i->getPersonId());
-				$names[$i->getPersonId()] = $p->getLastName() . ', ' . $p->getFirstName();
-			} catch (\Throwable) {
-				$names[$i->getPersonId()] = '#' . $i->getPersonId();
-			}
+			$names[$i->getPersonId()] = $this->participants->name($i->getPersonId());
 		}
 
 		$perService = [];

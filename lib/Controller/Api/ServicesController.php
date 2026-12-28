@@ -11,7 +11,6 @@ namespace OCA\LeiterrundeMessdienerplan\Controller\Api;
 
 use OCA\Leiterrunde\AppInfo\Application;
 use OCA\Leiterrunde\Controller\Api\ApiController;
-use OCA\Leiterrunde\Db\PersonMapper;
 use OCA\Leiterrunde\Exception\ApiException;
 use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\PermissionService;
@@ -24,6 +23,7 @@ use OCA\LeiterrundeMessdienerplan\Db\Period;
 use OCA\LeiterrundeMessdienerplan\Db\PeriodMapper;
 use OCA\LeiterrundeMessdienerplan\Db\Service;
 use OCA\LeiterrundeMessdienerplan\Db\ServiceMapper;
+use OCA\LeiterrundeMessdienerplan\Service\ParticipantService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -45,7 +45,7 @@ class ServicesController extends ApiController {
 		private InviteMapper $inviteMapper,
 		private AvailabilityMapper $availMapper,
 		private AssignmentMapper $assignMapper,
-		private PersonMapper $personMapper,
+		private ParticipantService $participants,
 		private AuditService $audit,
 	) {
 		parent::__construct(Application::APP_ID, $request, $logger);
@@ -201,7 +201,7 @@ class ServicesController extends ApiController {
 		return $this->wrap(function () use ($id, $person_id) {
 			$this->perm->require('messdiener.manage');
 			$service = $this->serviceMapper->find($id);
-			$this->personMapper->find($person_id);
+			$this->participants->find($person_id);
 			if ($this->inviteMapper->findForPerson($service->getPeriodId(), $person_id) === null) {
 				throw new ApiException('Person is not invited to this period', 422);
 			}
@@ -236,6 +236,11 @@ class ServicesController extends ApiController {
 
 	/* ---- helpers ---- */
 
+	/** Every Leiterrunde role may read the plan, so only those who plan see the full names of children. */
+	private function shortNames(): bool {
+		return !$this->perm->has('messdiener.manage');
+	}
+
 	private function deleteService(Service $s): void {
 		$this->availMapper->deleteForService($s->getId());
 		$this->assignMapper->deleteForService($s->getId());
@@ -244,10 +249,11 @@ class ServicesController extends ApiController {
 	}
 
 	private function assignmentRows(int $serviceId): array {
+		$short = $this->shortNames();
 		$out = [];
 		foreach ($this->assignMapper->findForServices([$serviceId]) as $a) {
 			$row = $a->jsonSerialize();
-			$row['person_name'] = $this->personName($a->getPersonId());
+			$row['person_name'] = $this->participants->name($a->getPersonId(), $short);
 			$out[] = $row;
 		}
 		return $out;
@@ -264,6 +270,7 @@ class ServicesController extends ApiController {
 		foreach ($this->assignMapper->findForServices($serviceIds) as $a) {
 			$assigned[$a->getServiceId()][] = $a;
 		}
+		$short = $this->shortNames();
 		$names = [];
 		$out = [];
 		foreach ($services as $s) {
@@ -272,7 +279,7 @@ class ServicesController extends ApiController {
 			$row['assigned'] = [];
 			foreach ($assigned[$s->getId()] ?? [] as $a) {
 				$pid = $a->getPersonId();
-				$names[$pid] ??= $this->personName($pid);
+				$names[$pid] ??= $this->participants->name($pid, $short);
 				$row['assigned'][] = [
 					'id' => $a->getId(),
 					'person_id' => $pid,
@@ -283,15 +290,6 @@ class ServicesController extends ApiController {
 			$out[] = $row;
 		}
 		return $out;
-	}
-
-	private function personName(int $personId): string {
-		try {
-			$p = $this->personMapper->find($personId);
-			return $p->getLastName() . ', ' . $p->getFirstName();
-		} catch (\Throwable) {
-			return '#' . $personId;
-		}
 	}
 
 	/** @return string[] dates to create, first = $serviceDate */

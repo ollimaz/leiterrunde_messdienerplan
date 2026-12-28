@@ -11,7 +11,6 @@ namespace OCA\LeiterrundeMessdienerplan\Controller\Api;
 
 use OCA\Leiterrunde\AppInfo\Application;
 use OCA\Leiterrunde\Controller\Api\ApiController;
-use OCA\Leiterrunde\Db\PersonMapper;
 use OCA\Leiterrunde\Exception\ApiException;
 use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\PermissionService;
@@ -23,6 +22,7 @@ use OCA\LeiterrundeMessdienerplan\Db\Period;
 use OCA\LeiterrundeMessdienerplan\Db\PeriodMapper;
 use OCA\LeiterrundeMessdienerplan\Db\ServiceMapper;
 use OCA\LeiterrundeMessdienerplan\Service\AssignmentService;
+use OCA\LeiterrundeMessdienerplan\Service\ParticipantService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -40,7 +40,7 @@ class PeriodsController extends ApiController {
 		private InviteMapper $inviteMapper,
 		private AvailabilityMapper $availMapper,
 		private AssignmentMapper $assignMapper,
-		private PersonMapper $personMapper,
+		private ParticipantService $participants,
 		private AssignmentService $assignment,
 		private AuditService $audit,
 	) {
@@ -178,7 +178,7 @@ class PeriodsController extends ApiController {
 			$out = [];
 			foreach ($this->inviteMapper->findForPeriod($id) as $i) {
 				$row = $i->jsonSerialize();
-				$row['person_name'] = $this->personName($i->getPersonId());
+				$row['person_name'] = $this->participants->name($i->getPersonId());
 				$out[] = $row;
 			}
 			return $out;
@@ -190,7 +190,7 @@ class PeriodsController extends ApiController {
 		return $this->wrap(function () use ($id, $person_id) {
 			$this->perm->require('messdiener.manage');
 			$this->mapper->find($id);
-			$this->personMapper->find($person_id);
+			$this->participants->find($person_id);
 			if ($this->inviteMapper->findForPerson($id, $person_id) !== null) {
 				throw new ApiException('Person is already invited', 422);
 			}
@@ -200,26 +200,18 @@ class PeriodsController extends ApiController {
 			$i->setCreatedAt(time());
 			$i = $this->inviteMapper->insert($i);
 			$row = $i->jsonSerialize();
-			$row['person_name'] = $this->personName($person_id);
+			$row['person_name'] = $this->participants->name($person_id);
 			return new JSONResponse($row, Http::STATUS_CREATED);
 		});
 	}
 
-	/** Invite every active person flagged as messdiener (default Kirchort set) in one call; inactive and former people are left out. */
+	/** Invite every active altar server in one call, optionally only those of one location; inactive and former people are left out. */
 	#[NoAdminRequired]
-	public function invitesBulk(int $id, ?bool $all = null): JSONResponse {
-		return $this->wrap(function () use ($id, $all) {
+	public function invitesBulk(int $id, ?bool $all = null, ?int $location_id = null): JSONResponse {
+		return $this->wrap(function () use ($id, $all, $location_id) {
 			$this->perm->require('messdiener.manage');
 			$this->mapper->find($id);
-			$candidates = [];
-			if ($all) {
-				foreach ($this->personMapper->findAll(null, null, 2000, activeOnly: true) as $p) {
-					$values = json_decode($p->getCustomFields() ?? '{}', true) ?: [];
-					if (!empty($values['messdiener_location'])) {
-						$candidates[] = $p->getId();
-					}
-				}
-			}
+			$candidates = $all ? $this->participants->activeServerIds($location_id) : [];
 			$invited = 0;
 			foreach ($candidates as $pid) {
 				if ($this->inviteMapper->findForPerson($id, $pid) !== null) {
@@ -247,14 +239,5 @@ class PeriodsController extends ApiController {
 			$this->inviteMapper->delete($i);
 			return ['ok' => true];
 		});
-	}
-
-	private function personName(int $personId): string {
-		try {
-			$p = $this->personMapper->find($personId);
-			return $p->getLastName() . ', ' . $p->getFirstName();
-		} catch (\Throwable) {
-			return '#' . $personId;
-		}
 	}
 }

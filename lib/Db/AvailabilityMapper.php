@@ -81,4 +81,11 @@ class AvailabilityMapper extends QBMapper {
 			->where($qb->expr()->eq('service_id', $qb->createNamedParameter($serviceId, IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
 	}
+
+	public function deleteForPerson(int $personId): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete($this->getTableName())
+			->where($qb->expr()->eq('person_id', $qb->createNamedParameter($personId, IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
 }

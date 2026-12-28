@@ -47,6 +47,7 @@ class MessdienerplanModule implements IModule {
 		return [
 			new CapabilityDefinition('messdiener.read', $this->l10n->t('Read altar server plan'), $this->l10n->t('Altar server plan'), ['any']),
 			new CapabilityDefinition('messdiener.manage', $this->l10n->t('Manage altar server plan'), $this->l10n->t('Altar server plan'), ['leiter', 'admin']),
+			new CapabilityDefinition('messdiener.children', $this->l10n->t('Manage list of altar servers with contact details'), $this->l10n->t('Altar server plan'), ['admin']),
 		];
 	}
 

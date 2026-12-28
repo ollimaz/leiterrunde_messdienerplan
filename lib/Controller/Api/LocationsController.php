@@ -16,6 +16,7 @@ use OCA\Leiterrunde\Service\AuditService;
 use OCA\Leiterrunde\Service\PermissionService;
 use OCA\LeiterrundeMessdienerplan\Db\Location;
 use OCA\LeiterrundeMessdienerplan\Db\LocationMapper;
+use OCA\LeiterrundeMessdienerplan\Db\ServerMapper;
 use OCA\LeiterrundeMessdienerplan\Db\ServiceMapper;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -31,6 +32,7 @@ class LocationsController extends ApiController {
 		private PermissionService $perm,
 		private LocationMapper $mapper,
 		private ServiceMapper $serviceMapper,
+		private ServerMapper $serverMapper,
 		private AuditService $audit,
 	) {
 		parent::__construct(Application::APP_ID, $request, $logger);
@@ -89,6 +91,11 @@ class LocationsController extends ApiController {
 			$this->mapper->find($id);
 			if ($this->serviceMapper->countForLocation($id) > 0) {
 				throw new ApiException('Location is used by services', 422);
+			}
+			foreach ($this->serverMapper->findAll() as $s) {
+				if (in_array($id, $s->locations(), true)) {
+					throw new ApiException('Location still has altar servers', 422);
+				}
 			}
 			$this->mapper->delete($this->mapper->find($id));
 			$this->audit->diff('md_location', $id, null, ['_action' => 'deleted']);

@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Leiterrunde
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-const { mountApp, h, put, badge, toast, formatDate, lrPageHeader, lrFigures, field, formActions, emptyState, personPicker, personMultiSelect, listView, persistForm, menuButton, leadCell } = window.LeiterrundeUI;
+const { mountApp, h, put, badge, toast, formatDate, lrPageHeader, lrFigures, field, formActions, emptyState, personPicker, personMultiSelect, checkField, listView, persistForm, menuButton, leadCell } = window.LeiterrundeUI;
 const { t: _t } = window.LeiterrundeUI.l10n('leiterrunde_messdienerplan');
 const { lrLocale } = window.LeiterrundeUI;
 
@@ -71,6 +71,7 @@ async function managePage(v, ME, api, current, draw, { withPeriod = true, action
 			tab('#/verwaltung', _t('Services and invitations')),
 			tab('#/verwaltung/verfuegbarkeit', _t('Availability')),
 			tab('#/verwaltung/statistik', _t('Statistics')),
+			ME.caps['messdiener.children'] ? tab('#/verwaltung/messdiener', _t('Altar servers')) : null,
 			tab('#/verwaltung/orte', _t('Locations'))),
 		body);
 	if (withPeriod && !selectedPeriod) { put(body, emptyState(_t('No periods yet. Create one above.'))); return; }
@@ -169,7 +170,7 @@ async function viewDienst(v, ME, { api, coreApi }) {
 		pSel = null;
 		const locationId = selectedLocation || String(s.location_id);
 		const assigned = new Set(s.assigned.map(a => a.person_id));
-		const candidates = invitedPersons.filter(p => !assigned.has(p.id) && (allPeople.checked || String(p.default_location_id) === locationId));
+		const candidates = invitedPersons.filter(p => !assigned.has(p.id) && (allPeople.checked || p.location_ids.some(l => String(l) === locationId)));
 		put(pickerWrap, personPicker({ persons: candidates, onChange: pid => { pSel = pid; } }));
 	};
 	allPeople.addEventListener('change', renderPicker);
@@ -324,13 +325,17 @@ async function viewMein(v, ME, { api }) {
 /* ---- Administration: periods, services (with recurrence), invites ---- */
 async function viewVerwaltung(v, ME, { api, coreApi }) {
 	await managePage(v, ME, api, '#/verwaltung', async (body, current, reload) => {
-		const [period, services, invites, persons, matrix] = await Promise.all([
+		const [period, services, invites, people, servers, locs, matrix] = await Promise.all([
 			api('/periods/' + current),
 			api('/services?period_id=' + current),
 			api('/periods/' + current + '/invites'),
 			coreApi('/persons/options').catch(() => []),
+			api('/servers/options'),
+			api('/locations'),
 			api('/availability?period_id=' + current).catch(() => null),
 		]);
+		const locName = (id) => locs.find(l => l.id === id)?.name;
+		const persons = [...people, ...servers.map(s => ({ ...s, picker_sublabel: [_t('Altar server'), ...s.location_ids.map(locName)].filter(Boolean).join(' · ') }))];
 		const invitedIds = new Set(invites.map(i => i.person_id));
 		const answeredOf = (pid) => services.filter(s => (matrix?.cells?.[s.id] || {})[pid]).length;
 
@@ -397,7 +402,7 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 		const inviteAll = async (e) => {
 			e.target.disabled = true;
 			try {
-				const r = await api('/periods/' + period.id + '/invites/bulk', { method: 'POST', json: { all: true } });
+				const r = await api('/periods/' + period.id + '/invites/bulk', { method: 'POST', json: { all: true, location_id: +selectedLocation || null } });
 				toast(r.invited ? _t('{n} messdiener invited', { n: r.invited }) : _t('No new messdiener to invite'), false);
 				reload();
 			} catch (err) { toast(err.message); e.target.disabled = false; }
@@ -428,7 +433,8 @@ async function viewVerwaltung(v, ME, { api, coreApi }) {
 				return lv.el;
 			})(),
 			h('h2', { class: 'lr-section' }, _t('Invited people'), ' ',
-				h('button', { class: 'lr-btn secondary lr-btn-sm', title: _t('All active people with a default Kirchort on their person record'), onclick: inviteAll }, _t('Invite all messdiener'))),
+				h('button', { class: 'lr-btn secondary lr-btn-sm', title: _t('All active altar servers, and people with a default Kirchort on their person record'), onclick: inviteAll },
+					selectedLocation ? _t('Invite all messdiener of {name}', { name: locName(+selectedLocation) }) : _t('Invite all messdiener'))),
 			h('div', { class: 'lr-form lr-formgrid' }, field(_t('Person'), picker, 6)),
 			chipsWrap);
 	}, { action: newPeriodButton() });
@@ -639,6 +645,103 @@ async function viewStatistik(v, ME, { api }) {
 	});
 }
 
+/* ---- Altar servers: our own list, one table per Kirchort ---- */
+let serverQuery = '', serverStatus = 'active';
+async function viewMessdiener(v, ME, { api }) {
+	if (!ME.caps['messdiener.children']) { location.hash = '#/verwaltung'; return; }
+	await managePage(v, ME, api, '#/verwaltung/messdiener', async (body, _period, reload) => {
+		const [servers, locs] = await Promise.all([api('/servers'), api('/locations')]);
+		const change = async (fn) => { try { await fn(); reload(); } catch (e) { toast(e.message); } };
+		const name = (s) => s.first_name + ' ' + s.last_name;
+		const setActive = (s) => change(() => api('/servers/' + s.id, { method: 'PUT', json: { active: !s.active } }));
+		const del = (s) => {
+			if (!confirm(_t('Delete {name} with all answers and duties? To keep past plans complete, deactivate instead.', { name: name(s) }))) return;
+			return change(() => api('/servers/' + s.id, { method: 'DELETE' }));
+		};
+		const edit = (s) => { location.hash = '#/verwaltung/messdiener-bearbeiten/' + s.id; };
+		const row = (s) => h('tr', {},
+			leadCell(s.last_name + ', ' + s.first_name, [s.birthdate ? formatDate(s.birthdate) : null, s.notes].filter(Boolean).join(' · '), '#/verwaltung/messdiener-bearbeiten/' + s.id),
+			h('td', {}, s.guardian_name || '–'),
+			h('td', {}, s.phone ? h('div', {}, h('a', { href: 'tel:' + s.phone.replace(/[^+\d]/g, '') }, s.phone)) : null,
+				s.email ? h('div', {}, h('a', { href: 'mailto:' + s.email }, s.email)) : null,
+				s.phone || s.email ? null : '–'),
+			h('td', {}, badge(s.active ? 'aktiv' : 'inaktiv')),
+			h('td', { class: 'lr-actions' }, menuButton(_t('Actions'), [
+				{ label: _t('Edit'), onclick: () => edit(s) },
+				{ label: s.active ? _t('Deactivate') : _t('Activate'), onclick: () => setActive(s) },
+				{ label: _t('Delete'), danger: true, onclick: () => del(s) },
+			])));
+		const lists = h('div', {});
+		const render = () => {
+			const q = serverQuery.trim().toLowerCase();
+			const shown = servers.filter(s => (!serverStatus || s.active === (serverStatus === 'active'))
+				&& (!q || [name(s), s.guardian_name].join(' ').toLowerCase().includes(q)));
+			const groups = locs.filter(l => !selectedLocation || String(l.id) === selectedLocation)
+				.map(l => [l, shown.filter(s => s.location_ids.includes(l.id))])
+				.filter(([l, list]) => list.length || selectedLocation);
+			put(lists, ...(groups.length ? groups.flatMap(([l, list]) => [
+				h('h2', { class: 'lr-section' }, l.name + ' (' + list.length + ')'),
+				list.length ? h('table', { class: 'lr-table' },
+					h('thead', {}, h('tr', {}, h('th', {}, _t('Name')), h('th', {}, _t('Parents')), h('th', {}, _t('Contact')), h('th', {}, _t('Status')), h('th', {}))),
+					h('tbody', {}, ...list.map(row))) : emptyState(_t('No altar servers found.')),
+			]) : [emptyState(servers.length ? _t('No altar servers found.') : _t('No altar servers yet.'))]));
+		};
+		const search = h('input', { type: 'search', placeholder: _t('Search altar servers …'), 'aria-label': _t('Search altar servers …'), value: serverQuery, oninput: (e) => { serverQuery = e.target.value; render(); } });
+		const status = h('select', { 'aria-label': _t('Status'), onchange: (e) => { serverStatus = e.target.value; render(); } },
+			...[['active', _t('Active')], ['inactive', _t('Inactive')], ['', _t('All')]].map(([val, label]) => h('option', { value: val, selected: val === serverStatus }, label)));
+		put(body,
+			h('p', { class: 'lr-muted', style: 'margin-bottom:12px' }, _t('Children without a Nextcloud account. Leaders who also serve stay in the people list.')),
+			h('div', { class: 'lr-search' }, search, status), lists);
+		render();
+	}, { withPeriod: false, action: h('button', { class: 'lr-btn', onclick: () => { location.hash = '#/verwaltung/messdiener-neu'; } }, _t('New altar server')) });
+}
+
+async function serverForm(v, ME, api, server) {
+	const back = () => { location.hash = '#/verwaltung/messdiener'; };
+	const s = server || {};
+	const locs = (await api('/locations')).filter(l => l.active || s.location_ids?.includes(l.id));
+	const input = (key, attrs = {}) => h('input', { value: s[key] ?? '', ...attrs });
+	const f = {
+		first_name: input('first_name', { maxlength: 100 }), last_name: input('last_name', { maxlength: 100 }),
+		birthdate: input('birthdate', { type: 'date' }), guardian_name: input('guardian_name', { maxlength: 200 }),
+		phone: input('phone', { type: 'tel', maxlength: 100 }), email: input('email', { type: 'email', maxlength: 255 }),
+		notes: input('notes', { maxlength: 2000 }),
+	};
+	const boxes = locs.map(l => [l.id, l.name, h('input', { type: 'checkbox', checked: s.location_ids ? s.location_ids.includes(l.id) : String(l.id) === selectedLocation || locs.length === 1 })]);
+	const save = async (again) => {
+		const json = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value.trim() || null]));
+		json.location_ids = boxes.filter(([, , box]) => box.checked).map(([id]) => id);
+		if (!json.first_name || !json.last_name) { toast(_t('First and last name are required')); return; }
+		if (!json.location_ids.length) { toast(_t('Choose at least one location')); return; }
+		try {
+			await api(server ? '/servers/' + s.id : '/servers', { method: server ? 'PUT' : 'POST', json });
+			toast(_t('Saved'), false);
+			if (!again) { back(); return; }
+			for (const k of ['first_name', 'birthdate', 'notes']) f[k].value = ''; // siblings share the rest
+			f.first_name.focus();
+		} catch (e) { toast(e.message); }
+	};
+	put(v, lrPageHeader({ kicker: _t('Leiterrunde · Altar server plan'), title: server ? s.first_name + ' ' + s.last_name : _t('New altar server') }),
+		locs.length ? h('div', { class: 'lr-form lr-formgrid' },
+			field(_t('First name'), f.first_name, 4), field(_t('Last name'), f.last_name, 4), field(_t('Date of birth'), f.birthdate, 4),
+			field(_t('Locations'), h('div', {}, ...boxes.map(([, label, box]) => checkField(label, box))), 12),
+			field(_t('Parents'), f.guardian_name, 4), field(_t('Phone'), f.phone, 4), field(_t('Email'), f.email, 4),
+			field(_t('Notes'), f.notes, 12),
+			formActions(
+				h('button', { class: 'lr-btn', onclick: () => save(false) }, _t('Save')),
+				server ? null : h('button', { class: 'lr-btn secondary', onclick: () => save(true) }, _t('Save and add sibling')),
+				h('button', { class: 'lr-btn secondary', onclick: back }, _t('Cancel'))))
+			: emptyState(_t('Create a location first.')));
+}
+async function viewMessdienerNeu(v, ME, { api }) {
+	if (!ME.caps['messdiener.children']) { location.hash = '#/verwaltung'; return; }
+	await serverForm(v, ME, api, null);
+}
+async function viewMessdienerBearbeiten(v, ME, { api }) {
+	if (!ME.caps['messdiener.children']) { location.hash = '#/verwaltung'; return; }
+	await serverForm(v, ME, api, await api('/servers/' + location.hash.split('/')[3]));
+}
+
 /* ---- Locations (Kirchorte) ---- */
 async function viewOrte(v, ME, { api }) {
 	await managePage(v, ME, api, '#/verwaltung/orte', async (body, _period, reload) => {
@@ -750,6 +853,9 @@ mountApp({
 		'#/verwaltung/zeitraum-neu': viewZeitraumNeu,
 		'#/verwaltung/verfuegbarkeit': viewMatrix,
 		'#/verwaltung/statistik': viewStatistik,
+		'#/verwaltung/messdiener': viewMessdiener,
+		'#/verwaltung/messdiener-neu': viewMessdienerNeu,
+		'#/verwaltung/messdiener-bearbeiten': viewMessdienerBearbeiten,
 		'#/verwaltung/orte': viewOrte,
 		'#/verwaltung/ort-neu': viewOrtNeu,
 		...MOVED,

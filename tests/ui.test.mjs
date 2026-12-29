@@ -284,9 +284,15 @@ test('the chosen period stays while switching views, and old addresses still wor
 		await config.routes[from]();
 		assert.equal(location.hash, to);
 	}
-	location.hash = '#/verwaltung/3';
-	await config.routes['#/verwaltung']();
-	assert.equal(location.hash, '#/plan/3');
+	// an old address with a period still opens that period
+	for (const id of [2, 3]) {
+		location.hash = '#/verwaltung/' + id;
+		await config.routes['#/verwaltung']();
+		assert.equal(location.hash, '#/plan');
+		location.hash = '#/plan/statistik';
+		await config.routes['#/plan/statistik'](h('div'), me, { api });
+		assert.equal(asked.at(-1), '/stats?period_id=' + id);
+	}
 });
 
 const servers = [
@@ -422,4 +428,22 @@ test('links are only sent with a deadline, to children with an email address, te
 	assert.deepEqual(calls.slice(1).map(c => c[1].invite_ids.length), [10, 1]);
 	assert.ok(!calls.some(c => c[1].invite_ids?.includes(101) || c[1].invite_ids?.includes(102)), 'neither without address nor blocked');
 	assert.equal(toasts.at(-1)[1], false);
+});
+
+test('import only takes over valid email addresses, and long nonsense is not slow', async () => {
+	const { config, h } = setup();
+	const api = async path => ({ '/servers': [], '/courses': { courses: [], stamps: [] }, '/locations': [{ id: 4, name: 'Church A', active: true }] }[path]);
+	const view = h('div');
+	await config.routes['#/messdiener/import'](view, { caps: { 'messdiener.children': true } }, { api });
+	const paste = all(view, n => n.tag === 'textarea')[0];
+	const taken = mail => {
+		paste.value = 'Name\tVorname\tE-Mail\nMuster\tLena\t' + mail;
+		paste.attrs.oninput();
+		return !/Check email/.test(texts(view).join(' '));
+	};
+	for (const ok of ['lena@example.org', 'Lena.Muster+x@mail.example.co', "o'neil@xn--mnchen-3ya.de"]) assert.equal(taken(ok), true, ok);
+	for (const bad of ['lena', 'lena@example', '@example.org', 'a@b@example.org', 'a..b@example.org', '.a@example.org', 'a@-x.org', 'a@x-.org', 'a@example.123', 'a@example..org', 'x'.repeat(65) + '@example.org']) assert.equal(taken(bad), false, bad);
+	const start = Date.now();
+	assert.equal(taken('x@a.' + 'b'.repeat(400000) + '!'), false);
+	assert.ok(Date.now() - start < 1000);
 });

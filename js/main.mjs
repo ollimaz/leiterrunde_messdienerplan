@@ -1068,7 +1068,14 @@ const IMPORT_COLUMNS = {
 };
 const YES = /^(x|ja|j|yes|y|1|true|wahr|ok|teilgenommen|[✓✔✅☑])$/i;
 const NO = /^(|nein|n|no|0|false|falsch|[-–—])$/i;
-const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]*[a-z][a-z0-9-]*$/i;
+/** Same limits as the server. Checked part by part, so that no input can make it slow. */
+function isEmail(text) {
+	const at = text.lastIndexOf('@'), local = text.slice(0, at), labels = text.slice(at + 1).split('.');
+	return at > 0 && at <= 64 && text.length <= 254
+		&& local.split('.').every(x => /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+$/i.test(x))
+		&& labels.length > 1 && labels.every(x => x.length <= 63 && /^[a-z0-9-]+$/i.test(x) && !x.startsWith('-') && !x.endsWith('-'))
+		&& /[a-z]/i.test(labels.at(-1));
+}
 const headerKey = (s) => s.toLowerCase().replace(/[^a-zäöüß]/g, '');
 
 /** Text or Excel day number as YYYY-MM-DD, or null. */
@@ -1198,7 +1205,7 @@ function readImportRows(rows, servers) {
 		}
 		if (text('email')) {
 			const mails = text('email').split(/[\s,;]+/).filter(Boolean);
-			c.email = mails.find(m => EMAIL.test(m)) || null;
+			c.email = mails.find(isEmail) || null;
 			if (!c.email || mails.length > 1) c.hints.push(_t('Check email: {value}', { value: text('email') }));
 		}
 		c.stamps = Object.fromEntries(courses.map(({ i }) => {
@@ -1361,7 +1368,7 @@ async function viewOrtNeu(v, ME, { api }) {
 
 async function viewDienstNeu(v, ME, { api }) {
 	if (!ME.caps['messdiener.manage']) { location.hash = '#/plan'; return; }
-	const pid = +location.hash.split('/')[3] || null;
+	const pid = +location.hash.split('/')[3] || selectedPeriod;
 	const [locs, list] = await Promise.all([api('/locations'), periods(api, true)]);
 	const period = list.find(p => p.id === pid) || list[0];
 	if (!period) { location.hash = '#/plan'; return; }
@@ -1421,7 +1428,10 @@ const MOVED = Object.fromEntries(Object.entries({
 	'#/verwaltung/zeitraum-neu': '#/plan/zeitraum-neu',
 	'#/verwaltung/dienst-neu': '#/plan/dienst-neu',
 	'#/verwaltung': '#/plan',
-}).map(([from, to]) => [from, async () => { const id = /\/(\d+)$/.exec(location.hash); location.replace(to + (id ? '/' + id[1] : '')); }]));
+}).map(([from, to]) => [from, async () => {
+	selectedPeriod = +location.hash.split('/').at(-1) || selectedPeriod; // "#/verwaltung/3" was period 3
+	location.replace(to);
+}]));
 
 mountApp({
 	appId: APP,
